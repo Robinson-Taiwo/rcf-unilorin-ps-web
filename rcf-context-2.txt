@@ -1,0 +1,538 @@
+=== init.sql (from line 140) ===
+
+create table bookings (
+  id uuid primary key default gen_random_uuid(),
+  trip_id uuid not null references trips (id) on delete cascade,
+  rider_name text not null,
+  phone text not null,
+  status booking_status not null default 'booked',
+  created_at timestamptz not null default now(),
+  unique (trip_id, phone)
+);
+
+-- Public booking: checks the trip is open and not full
+create or replace function book_seat(p_trip_id uuid, p_name text, p_phone text) returns text
+language plpgsql security definer set search_path = public as $$
+declare t trips; taken int;
+begin
+  select * into t from trips where id = p_trip_id;
+  if t.id is null or not t.is_open or t.departs_at < now() then return 'closed'; end if;
+  select count(*) into taken from bookings where trip_id = p_trip_id and status <> 'cancelled';
+  if taken >= t.seats then return 'full'; end if;
+  insert into bookings (trip_id, rider_name, phone) values (p_trip_id, p_name, p_phone)
+    on conflict (trip_id, phone) do nothing;
+  return 'booked';
+end;
+$$;
+
+-- Seats left per trip, safe for the public page (no rider details)
+create view trip_availability with (security_invoker = false) as
+  select t.id, t.direction, t.departs_at, t.pickup, t.seats, t.is_open,
+         t.seats - count(b.id) filter (where b.status <> 'cancelled') as seats_left
+    from trips t left join bookings b on b.trip_id = t.id
+   group by t.id;
+
+-- ---------- Giving ----------
+
+create table giving_accounts (
+  kind text primary key check (kind in ('offerings', 'tithe', 'project')),
+  bank text not null,
+  account_name text not null,
+  account_number text not null,
+  updated_by uuid references profiles (id),
+  updated_at timestamptz not null default now()
+);
+
+insert into giving_accounts (kind, bank, account_name, account_number) values
+  ('offerings', 'First Bank', 'RCF Unilorin', '0123456789'),
+  ('tithe', 'First Bank', 'RCF Unilorin', '0123456789'),
+  ('project', 'First Bank', 'RCF Unilorin', '0123456789');
+
+-- Every account change is logged automatically
+create or replace function log_giving_change() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into activity_log (actor_id, action, module)
+  values (auth.uid(), format('Changed %s account details', initcap(new.kind)), 'giving');
+  return new;
+end;
+$$;
+
+create trigger giving_accounts_logged after update on giving_accounts
+  for each row execute function log_giving_change();
+
+create table church_needs (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  image_path text,                     -- file in the 'site-media' storage bucket
+  visible boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- ---------- Sermons & Events ----------
+
+create type content_status as enum ('draft', 'published');
+
+create table sermons (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  speaker text,
+  preached_on date,
+  audio_path text,                     -- file in the 'sermon-audio' storage bucket
+  duration_seconds int,
+  image_path text,
+  status content_status not null default 'draft',
+  created_by uuid references profiles (id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table events (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  starts_at timestamptz,
+  place text,
+  description text,
+  poster_path text,                    -- file in the 'site-media' storage bucket
+  featured boolean not null default false,
+  status content_status not null default 'draft',
+  created_by uuid references profiles (id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- ---------- Testimonies & prayer requests (from the Share Your Story form) ----------
+
+create type submission_type as enum ('testimony', 'prayer');
+create type submission_status as enum ('pending', 'approved', 'rejected', 'prayed');
+
+create table submissions (
+  id uuid primary key default gen_random_uuid(),
+  type submission_type not null,
+  name text,
+  anonymous boolean not null default false,
+  message text not null check (char_length(message) <= 600),
+  contact text,                        -- never shown publicly
+  status submission_status not null default 'pending',
+  reviewed_by uuid references profiles (id),
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- Approved testimonies for the About page — no contact details, names hidden when anonymous
+create view published_testimonies with (security_invoker = false) as
+  select id, case when anonymous or coalesce(name, '') = '' then 'Anonymous' else name end as display_name,
+         message, reviewed_at
+    from submissions
+   where type = 'testimony' and status = 'approved';
+
+-- ---------- Messages (Contact page inbox) ----------
+
+create table messages (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  email text not null,
+  subject text not null,
+  body text not null,
+  is_read boolean not null default false,
+  archived boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table message_replies (
+  id uuid primary key default gen_random_uuid(),
+  message_id uuid not null references messages (id) on delete cascade,
+  body text not null,
+  sent_by uuid references profiles (id),
+  created_at timestamptz not null default now()
+);
+
+-- =====================================================================
+-- Row Level Security
+-- =====================================================================
+
+alter table profiles enable row level security;
+alter table activity_log enable row level security;
+alter table services enable row level security;
+alter table checkin_sessions enable row level security;
+alter table checkins enable row level security;
+alter table trips enable row level security;
+alter table bookings enable row level security;
+alter table giving_accounts enable row level security;
+alter table church_needs enable row level security;
+alter table sermons enable row level security;
+alter table events enable row level security;
+alter table submissions enable row level security;
+alter table messages enable row level security;
+alter table message_replies enable row level security;
+
+-- Profiles: admins read all (for avatars/names); Super Admin manages; everyone can read their own row
+create policy "admins read profiles" on profiles for select using (is_admin() or id = auth.uid());
+create policy "super admin manages profiles" on profiles for all using (is_super_admin()) with check (is_super_admin());
+
+-- Activity log: Super Admin reads; nobody updates or deletes (no policies for them)
+create policy "super admin reads log" on activity_log for select using (is_super_admin());
+create policy "admins write log" on activity_log for insert with check (is_admin());
+
+-- Check-in: admins manage; the public goes through check_in()
+create policy "anyone reads services" on services for select using (true);
+create policy "admins manage sessions" on checkin_sessions for all using (is_admin()) with check (is_admin());
+create policy "admins read checkins" on checkins for select using (is_admin());
+
+-- Transport: admins manage trips and bookings; only Super Admin deletes a trip
+create policy "anyone reads trips" on trips for select using (true);
+create policy "admins add trips" on trips for insert with check (is_admin());
+create policy "admins edit trips" on trips for update using (is_admin()) with check (is_admin());
+create policy "super admin deletes trips" on trips for delete using (is_super_admin());
+create policy "admins manage bookings" on bookings for all using (is_admin()) with check (is_admin());
+
+-- Giving: public reads; Super Admin only changes
+create policy "anyone reads giving" on giving_accounts for select using (true);
+create policy "super admin edits giving" on giving_accounts for update using (is_super_admin()) with check (is_super_admin());
+create policy "anyone reads visible needs" on church_needs for select using (visible or is_admin());
+create policy "super admin manages needs" on church_needs for all using (is_super_admin()) with check (is_super_admin());
+
+-- Sermons & Events: public reads published; admins add/edit; only Super Admin deletes
+create policy "read sermons" on sermons for select using (status = 'published' or is_admin());
+create policy "admins add sermons" on sermons for insert with check (is_admin());
+create policy "admins edit sermons" on sermons for update using (is_admin()) with check (is_admin());
+create policy "super admin deletes sermons" on sermons for delete using (is_super_admin());
+
+create policy "read events" on events for select using (status = 'published' or is_admin());
+create policy "admins add events" on events for insert with check (is_admin());
+create policy "admins edit events" on events for update using (is_admin()) with check (is_admin());
+create policy "super admin deletes events" on events for delete using (is_super_admin());
+
+-- Submissions: anyone can send one (always starts pending); only admins read/review
+create policy "anyone submits" on submissions for insert with check (status = 'pending' and reviewed_by is null);
+create policy "admins read submissions" on submissions for select using (is_admin());
+create policy "admins review submissions" on submissions for update using (is_admin()) with check (is_admin());
+
+-- Messages: anyone can send; admins read, mark read, archive, reply
+create policy "anyone sends messages" on messages for insert with check (is_read = false and archived = false);
+create policy "admins read messages" on messages for select using (is_admin());
+create policy "admins update messages" on messages for update using (is_admin()) with check (is_admin());
+create policy "admins reply" on message_replies for all using (is_admin()) with check (is_admin());
+
+-- Public functions and views
+grant execute on function check_in(text, text) to anon, authenticated;
+grant execute on function book_seat(uuid, text, text) to anon, authenticated;
+grant execute on function log_activity(text, log_module) to authenticated;
+grant select on trip_availability to anon, authenticated;
+grant select on published_testimonies to anon, authenticated;
+
+-- =====================================================================
+-- Storage buckets (public read; admins upload)
+-- =====================================================================
+
+insert into storage.buckets (id, name, public) values
+  ('sermon-audio', 'sermon-audio', true),
+  ('site-media', 'site-media', true)
+on conflict (id) do nothing;
+
+create policy "public reads media" on storage.objects for select
+  using (bucket_id in ('sermon-audio', 'site-media'));
+create policy "admins upload media" on storage.objects for insert
+  with check (bucket_id in ('sermon-audio', 'site-media') and is_admin());
+create policy "admins update media" on storage.objects for update
+  using (bucket_id in ('sermon-audio', 'site-media') and is_admin());
+create policy "super admin deletes media" on storage.objects for delete
+  using (bucket_id in ('sermon-audio', 'site-media') and is_super_admin());
+
+=== access_checkin_transport.sql (from line 120) ===
+  if s_id is null then return 'invalid'; end if;
+  if exists (select 1 from checkins where session_id = s_id and device_id in (p_device_id, coalesce(p_alt_id, p_device_id))) then
+    return 'already';
+  end if;
+  insert into checkins (session_id, device_id) values (s_id, p_device_id) on conflict do nothing;
+  return 'ok';
+end;
+$$;
+
+-- Which of today's services this phone has already checked in to (shown when the page opens)
+create or replace function my_checkin_today(p_device_id text, p_alt_id text default null) returns text
+language sql stable security definer set search_path = public as $$
+  select s.name
+    from checkins c
+    join checkin_sessions cs on cs.id = c.session_id
+    join services s on s.key = cs.service_key
+   where cs.service_date = (now() at time zone 'Africa/Lagos')::date
+     and c.device_id in (p_device_id, coalesce(p_alt_id, p_device_id))
+   order by c.created_at desc
+   limit 1;
+$$;
+
+grant execute on function check_in(text, text, text) to anon, authenticated;
+grant execute on function my_checkin_today(text, text) to anon, authenticated;
+
+
+-- ---------- 3. Cancelling bookings ----------
+-- When a booking was cancelled; cancelled seats no longer count, so they open up for others
+alter table bookings add column if not exists cancelled_at timestamptz;
+
+-- Booking again after a cancellation brings the booking back (if there's still a seat).
+-- Returns 'booked', 'already', 'full' or 'closed'.
+create or replace function book_seat(p_trip_id uuid, p_name text, p_phone text) returns text
+language plpgsql security definer set search_path = public as $$
+declare t trips; taken int; existing bookings;
+begin
+  select * into t from trips where id = p_trip_id;
+  if t.id is null or not t.is_open or t.departs_at < now() then return 'closed'; end if;
+  select * into existing from bookings where trip_id = p_trip_id and phone = p_phone;
+  if existing.id is not null and existing.status <> 'cancelled' then return 'already'; end if;
+  select count(*) into taken from bookings where trip_id = p_trip_id and status <> 'cancelled';
+  if taken >= t.seats then return 'full'; end if;
+  if existing.id is not null then
+    update bookings set status = 'booked', rider_name = p_name, cancelled_at = null, created_at = now() where id = existing.id;
+  else
+    insert into bookings (trip_id, rider_name, phone) values (p_trip_id, p_name, p_phone);
+  end if;
+  return 'booked';
+end;
+$$;
+
+##### lib/supabase/server.ts
+import { cookies } from "next/headers"
+import { createServerClient } from "@supabase/ssr"
+import { createClient } from "@supabase/supabase-js"
+
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const publishableKey = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!
+
+// Supabase client for server components and route handlers, signed in as the visitor (via cookies).
+export async function supabaseServer() {
+  const cookieStore = await cookies()
+  return createServerClient(url, publishableKey, {
+    cookies: {
+      getAll: () => cookieStore.getAll(),
+      setAll: (list) => {
+        try {
+          list.forEach(({ name, value, options }) => cookieStore.set(name, value, options))
+        } catch {
+          // Called from a server component: cookies are refreshed by proxy.ts instead.
+        }
+      },
+    },
+  })
+}
+
+// Service-role client — bypasses RLS. Only for trusted server code (inviting/removing admins),
+// always after checking the caller is a Super Admin.
+export function supabaseService() {
+  return createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false, autoRefreshToken: false } })
+}
+
+##### lib/supabase/public.ts
+import { createClient } from "@supabase/supabase-js"
+
+// Signed-out client for public pages (server or browser). Only sees what RLS lets anyone see.
+export function supabasePublic() {
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+}
+
+export const storageUrl = (bucket: "sermon-audio" | "site-media", path: string) =>
+  `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/${bucket}/${path.split("/").map(encodeURIComponent).join("/")}`
+
+##### lib/admin/data.ts
+"use client"
+
+import { useCallback, useEffect, useRef, useState } from "react"
+import { supabaseBrowser } from "@/lib/supabase/client"
+
+export const db = () => supabaseBrowser()
+
+// Loads data on mount and whenever `deps` change. `reload()` refetches after a change.
+export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  // Always call the latest `load`; refetch when the values in `deps` change
+  const loadRef = useRef(load)
+  useEffect(() => {
+    loadRef.current = load
+  })
+  const key = JSON.stringify(deps)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const run = useCallback(() => loadRef.current(), [key])
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    try {
+      setData(await run())
+      setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong")
+    } finally {
+      setLoading(false)
+    }
+  }, [run])
+
+  useEffect(() => {
+    let cancelled = false
+    run()
+      .then((d) => {
+        if (!cancelled) {
+          setData(d)
+          setError(null)
+        }
+      })
+      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : "Something went wrong"))
+      .finally(() => !cancelled && setLoading(false))
+    return () => {
+      cancelled = true
+    }
+  }, [run])
+
+  return { data, error, loading, reload, setData }
+}
+
+// Throws Supabase errors so useLoad / try-catch can show them
+export function must<T>(res: { data: T | null; error: { message: string } | null }): T {
+  if (res.error) throw new Error(res.error.message)
+  return res.data as T
+}
+
+// Writes an Activity Log entry as the signed-in admin
+export const logActivity = (action: string, module: "content" | "giving" | "check-in" | "users" | "transport" | "testimonies" | "messages") =>
+  db().rpc("log_activity", { p_action: action, p_module: module })
+
+/* ---------- Dates (all shown in Lagos time) ---------- */
+
+const tz = "Africa/Lagos"
+const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, ...o }).format(d)
+
+export const fmtDay = (iso: string) => fmt(new Date(iso), { weekday: "short", day: "numeric", month: "short" }) // Sun, 11 Oct
+export const fmtDayYear = (iso: string) => fmt(new Date(iso), { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+export const fmtShort = (iso: string) => fmt(new Date(iso), { month: "short", day: "numeric" }) // Oct 4
+export const fmtTime = (iso: string) => fmt(new Date(iso), { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase()
+export const fmtDayTime = (iso: string) => `${fmtDay(iso)} · ${fmtTime(iso)}`
+
+// Today in Lagos as YYYY-MM-DD
+export const todayLagos = () => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date())
+
+export function timeAgo(iso: string | null | undefined) {
+  if (!iso) return "—"
+  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000)
+  if (s < 60) return "Just now"
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} min ago`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h} hr${h > 1 ? "s" : ""} ago`
+  const d = Math.round(h / 24)
+  if (d === 1) return "Yesterday"
+  if (d < 7) return `${d} days ago`
+  const w = Math.round(d / 7)
+  if (w < 5) return `${w} week${w > 1 ? "s" : ""} ago`
+  return fmtDayYear(iso)
+}
+
+// "Today, 9:41 AM" / "Yesterday, 6:30 PM" / "Mon, 5 Oct, 2:20 PM"
+export function fmtWhen(iso: string) {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(iso))
+  const today = todayLagos()
+  const yesterday = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(Date.now() - 864e5))
+  const label = day === today ? "Today" : day === yesterday ? "Yesterday" : fmtDay(iso)
+  return `${label}, ${fmtTime(iso)}`
+}
+
+// Upload a file to a public storage bucket and return its path
+export async function uploadFile(bucket: "sermon-audio" | "site-media", folder: string, file: File) {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "bin"
+  const path = `${folder}/${crypto.randomUUID()}.${ext}`
+  must(await db().storage.from(bucket).upload(path, file, { contentType: file.type, upsert: false }))
+  return path
+}
+
+export const publicUrl = (bucket: "sermon-audio" | "site-media", path: string) => db().storage.from(bucket).getPublicUrl(path).data.publicUrl
+
+##### app/api/check-in/route.ts
+import { NextResponse, type NextRequest } from "next/server"
+import { supabaseServer } from "@/lib/supabase/server"
+
+// Check-in. Members sign in with Google (one check-in per account), and each phone is also recognised by two ids:
+// a long-lived cookie set here and an id the page keeps in the browser's storage. So two accounts on one phone,
+// or one account on two phones, still count once.
+const COOKIE = "rcf_device"
+const TWO_YEARS = 60 * 60 * 24 * 730
+const isId = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v)
+
+function ids(req: NextRequest, local: unknown) {
+  const cookie = req.cookies.get(COOKIE)?.value
+  const stored = isId(local) ? local : null
+  const primary = isId(cookie) ? cookie : stored ?? crypto.randomUUID()
+  return { primary, alt: stored && stored !== primary ? stored : null }
+}
+
+function withCookie(res: NextResponse, id: string) {
+  res.cookies.set(COOKIE, id, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: TWO_YEARS, path: "/" })
+  return res
+}
+
+// Who is signed in, and has this account or phone already checked in today?
+// → { member: { name, email } | null, service: "Sunday Service" | null }
+export async function GET(req: NextRequest) {
+  const { primary, alt } = ids(req, req.nextUrl.searchParams.get("device"))
+  const sb = await supabaseServer()
+  const [{ data: auth }, { data }] = await Promise.all([sb.auth.getUser(), sb.rpc("my_checkin_today", { p_device_id: primary, p_alt_id: alt })])
+  const u = auth.user
+  const member = u ? { name: (u.user_metadata?.full_name ?? u.user_metadata?.name ?? u.email?.split("@")[0] ?? "") as string, email: u.email ?? "" } : null
+  return withCookie(NextResponse.json({ member, service: (data as string | null) ?? null }), primary)
+}
+
+// { code, device } → { status: "ok" | "already" | "invalid" | "signin" }
+export async function POST(req: NextRequest) {
+  const body = (await req.json().catch(() => ({}))) as { code?: unknown; device?: unknown }
+  const code = typeof body.code === "string" ? body.code.replace(/[^0-9a-z]/gi, "").toUpperCase().slice(0, 3) : ""
+  if (code.length !== 3) return NextResponse.json({ status: "invalid" })
+  const { primary, alt } = ids(req, body.device)
+  const sb = await supabaseServer()
+  const { data, error } = await sb.rpc("check_in", { p_code: code, p_device_id: primary, p_alt_id: alt })
+  if (error) return NextResponse.json({ status: "error" }, { status: 500 })
+  return withCookie(NextResponse.json({ status: data }), primary)
+}
+
+##### proxy.ts
+import { NextResponse, type NextRequest } from "next/server"
+import { createServerClient } from "@supabase/ssr"
+
+// Runs before /admin pages: refreshes the Supabase sign-in cookies and sends signed-out visitors to the
+// sign-in page. (Next.js 16 calls this file `proxy.ts`; it used to be `middleware.ts`.)
+export async function proxy(request: NextRequest) {
+  let response = NextResponse.next({ request })
+
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!,
+    {
+      cookies: {
+        getAll: () => request.cookies.getAll(),
+        setAll: (list) => {
+          list.forEach(({ name, value }) => request.cookies.set(name, value))
+          response = NextResponse.next({ request })
+          list.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
+        },
+      },
+    },
+  )
+
+  const { data } = await supabase.auth.getUser()
+  const path = request.nextUrl.pathname
+  const isPublicAdminPage = path.startsWith("/admin/sign-in") || path.startsWith("/admin/set-password")
+
+  // API routes check the caller themselves and answer 401; pages redirect to sign-in.
+  if (!data.user && !isPublicAdminPage && !path.startsWith("/api/")) {
+    const url = request.nextUrl.clone()
+    url.pathname = "/admin/sign-in"
+    url.search = ""
+    return NextResponse.redirect(url)
+  }
+
+  return response
+}
+
+export const config = {
+  matcher: ["/admin/:path*", "/api/admin/:path*"],
+}

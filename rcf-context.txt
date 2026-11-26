@@ -1,0 +1,934 @@
+=== FILE TREE ===
+./app/about/page.tsx
+./app/admin/(dashboard)/[module]/page.tsx
+./app/admin/(dashboard)/activity/page.tsx
+./app/admin/(dashboard)/check-in/page.tsx
+./app/admin/(dashboard)/events/page.tsx
+./app/admin/(dashboard)/giving/page.tsx
+./app/admin/(dashboard)/layout.tsx
+./app/admin/(dashboard)/messages/page.tsx
+./app/admin/(dashboard)/page.tsx
+./app/admin/(dashboard)/sermons/page.tsx
+./app/admin/(dashboard)/testimonies/page.tsx
+./app/admin/(dashboard)/transport/[tripId]/page.tsx
+./app/admin/(dashboard)/transport/page.tsx
+./app/admin/(dashboard)/users/page.tsx
+./app/admin/set-password/page.tsx
+./app/admin/sign-in/page.tsx
+./app/api/admin/users/route.ts
+./app/api/check-in/route.ts
+./app/auth/callback/route.ts
+./app/check-in/page.tsx
+./app/events/[id]/page.tsx
+./app/events/page.tsx
+./app/giving/page.tsx
+./app/layout.tsx
+./app/page.tsx
+./app/plan-your-visit/page.tsx
+./app/sermons/page.tsx
+./app/testimony/page.tsx
+./components/PlanVisit.tsx
+./components/admin/admin-shell.tsx
+./components/admin/checkin-qr.tsx
+./components/admin/confirm-account-modal.tsx
+./components/admin/content-manager.tsx
+./components/admin/dropzone.tsx
+./components/admin/invite-admin-modal.tsx
+./components/admin/modal.tsx
+./components/admin/module-gate.tsx
+./components/admin/module-picker.tsx
+./components/admin/module-placeholder.tsx
+./components/admin/new-trip-modal.tsx
+./components/admin/overview.tsx
+./components/admin/restricted.tsx
+./components/admin/set-password-form.tsx
+./components/admin/sidebar.tsx
+./components/admin/sign-in-form.tsx
+./components/admin/ui.tsx
+./components/back-button.tsx
+./components/booking-card.tsx
+./components/check-in-form.tsx
+./components/event-card.tsx
+./components/give-card.tsx
+./components/marquee.tsx
+./components/rcf/Ui.tsx
+./components/rcf/photo-collage.tsx
+./components/rcf/site-footer.tsx
+./components/rcf/visit-card.tsx
+./components/reveal-observer.tsx
+./components/sermon-card.tsx
+./components/site-footer.tsx
+./components/site-nav.tsx
+./components/story-form.tsx
+./components/swipe-row.tsx
+./components/testimony-carousel.tsx
+./components/ui/button.tsx
+./components/values-accordion.tsx
+./components/visit-card.tsx
+./data/events.ts
+./lib/admin/csv.ts
+./lib/admin/data.ts
+./lib/admin/permissions.ts
+./lib/admin/sample-data.ts
+./lib/admin/session.ts
+./lib/admin/transport.ts
+./lib/content.ts
+./lib/giving.ts
+./lib/supabase/client.ts
+./lib/supabase/public.ts
+./lib/supabase/server.ts
+./lib/utils.ts
+./next-env.d.ts
+./next.config.ts
+./proxy.ts
+./supabase/migrations/20261019000000_init.sql
+./supabase/migrations/20261019010000_admin_flows.sql
+./supabase/migrations/20261020000000_access_checkin_transport.sql
+./supabase/migrations/20261020010000_google_checkin.sql
+./supabase/migrations/20261020020000_programs_reset.sql
+
+=== package.json ===
+{
+  "name": "rcf-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.8.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.118.0",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.4.0",
+    "lucide-react": "^1.47.0",
+    "next": "16.3.5",
+    "qrcode": "^1.5.4",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "shadcn": "^4.21.0",
+    "tw-animate-css": "^1.4.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.3.5",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}
+
+=== ENV KEY NAMES (values hidden) ===
+-- .env.local
+# Copy this file to .env.local and fill in the values from
+# Supabase → Project Settings → API (Project URL and the "anon public" key).
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<hidden>
+
+NEXT_PUBLIC_SUPABASE_URL=<hidden>
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<hidden>
+
+# Server-only key for inviting admins (Supabase → Project Settings → API → service_role).
+# Never prefix this with NEXT_PUBLIC_ and never commit it.
+SUPABASE_SERVICE_ROLE_KEY=<hidden>-- .env.local.example
+# Copy this file to .env.local and fill in the values from
+# Supabase → Project Settings → API (Project URL and the "anon public" key).
+NEXT_PUBLIC_SUPABASE_URL=<hidden>
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<hidden>
+
+# Server-only key for inviting admins (Supabase → Project Settings → API → service_role).
+# Never prefix this with NEXT_PUBLIC_ and never commit it.
+SUPABASE_SERVICE_ROLE_KEY=<hidden>
+
+=== SUPABASE / SQL / TRANSPORT / CHECK-IN / MIDDLEWARE FILES ===
+zsh: no matches found: --include=*.ts
+
+##### ./components/admin/checkin-qr.tsx
+"use client"
+
+import { useEffect, useState } from "react"
+import QRCode from "qrcode"
+import { Copy, Download } from "lucide-react"
+import { adminButton, adminCard, cardTitle } from "@/components/admin/ui"
+
+// QR code for today's check-in. Scanning opens /check-in?c=ABC: sign in with Google, then checked in at once.
+// "Download" saves a print-ready poster (PNG) with the QR, the service, the date and the code.
+export default function CheckInQr({ code, serviceName, dateLabel, open }: { code: string; serviceName: string; dateLabel: string; open: boolean }) {
+  const [src, setSrc] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [url, setUrl] = useState("")
+
+  useEffect(() => {
+    const link = `${window.location.origin}/check-in?c=${encodeURIComponent(code)}`
+    let live = true
+    QRCode.toDataURL(link, { width: 480, margin: 1, errorCorrectionLevel: "M", color: { dark: "#1c1c1c", light: "#ffffff" } }).then((d) => {
+      if (live) {
+        setUrl(link)
+        setSrc(d)
+      }
+    })
+    return () => {
+      live = false
+    }
+  }, [code])
+
+  async function download() {
+    const W = 1200
+    const H = 1600
+    const canvas = document.createElement("canvas")
+    canvas.width = W
+    canvas.height = H
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = "#ffffff"
+    ctx.fillRect(0, 0, W, H)
+    ctx.fillStyle = "#00a8e8"
+    ctx.fillRect(0, 0, W, 24)
+
+    ctx.textAlign = "center"
+    ctx.fillStyle = "#00a8e8"
+    ctx.font = "600 34px Inter, Arial, sans-serif"
+    ctx.fillText("R C F   U N I L O R I N", W / 2, 130)
+    ctx.fillStyle = "#1c1c1c"
+    ctx.font = "600 84px Fraunces, Georgia, serif"
+    ctx.fillText("Scan to check in", W / 2, 240)
+    ctx.fillStyle = "#555555"
+    ctx.font = "400 38px Inter, Arial, sans-serif"
+    ctx.fillText(`${serviceName} · ${dateLabel}`, W / 2, 305)
+
+    // Large, sharp QR drawn straight onto the poster
+    const qr = document.createElement("canvas")
+    await QRCode.toCanvas(qr, url, { width: 860, margin: 0, errorCorrectionLevel: "M", color: { dark: "#1c1c1c", light: "#ffffff" } })
+    ctx.drawImage(qr, (W - 860) / 2, 380)
+
+    ctx.fillStyle = "#555555"
+    ctx.font = "400 36px Inter, Arial, sans-serif"
+    ctx.fillText("Or open the check-in page and enter", W / 2, 1345)
+    ctx.fillStyle = "#1c1c1c"
+    ctx.font = "700 120px Inter, Arial, sans-serif"
+    ctx.fillText(code.split("").join(" "), W / 2, 1480)
+
+    const a = document.createElement("a")
+    a.href = canvas.toDataURL("image/png")
+    a.download = `check-in-${serviceName.toLowerCase().replace(/\s+/g, "-")}-${code}.png`
+    a.click()
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // clipboard blocked
+    }
+  }
+
+  return (
+    <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className={cardTitle}>Check-in QR code</h2>
+        {!open && <span className="text-[13px] text-[#d32f2f]">Check-in is closed</span>}
+      </div>
+      <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
+        <div className="flex size-[180px] shrink-0 items-center justify-center overflow-hidden rounded-[16px] border border-[#e0e0e1] bg-white p-2.5">
+          {/* eslint-disable-next-line @next/next/no-img-element -- generated data URL */}
+          {src ? <img src={src} alt={`QR code for check-in code ${code}`} className="size-full" /> : <span className="text-[13px] text-[#8a8d93]">Making QR…</span>}
+        </div>
+        <div className="flex min-w-0 flex-col gap-3">
+          <p className="text-[14px] leading-[1.55] text-[#8a8d93]">
+            Show it on screen or print it. Scanning opens check-in with the code filled in; members sign in with Google once. Each person and each phone counts once.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={download} disabled={!src} className={adminButton.primary("sm")}>
+              <Download className="size-4" /> Download poster
+            </button>
+            <button type="button" onClick={copy} disabled={!url} className={adminButton.neutral("sm")}>
+              <Copy className="size-4" /> {copied ? "Copied" : "Copy link"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+##### ./components/check-in-form.tsx
+"use client"
+
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react"
+import { CircleCheck } from "lucide-react"
+import { button } from "@/components/rcf/Ui"
+import { supabaseBrowser } from "@/lib/supabase/client"
+
+const CODE_LENGTH = 3
+
+// Keep letters and digits only, uppercase
+const clean = (value: string) => value.replace(/[^0-9a-z]/gi, "").toUpperCase()
+
+// The id this phone keeps in the browser's storage (the server also keeps one in a cookie)
+function deviceId() {
+  try {
+    let id = localStorage.getItem("rcf-device")
+    if (!id) {
+      id = crypto.randomUUID()
+      localStorage.setItem("rcf-device", id)
+    }
+    return id
+  } catch {
+    return null
+  }
+}
+
+type Status = "loading" | "signin" | "idle" | "sending" | "done" | "already" | "wrong" | "error"
+type Member = { name: string; email: string }
+
+// Sign in with Google, then the code boxes. Opening the page from the service QR code (?c=ABC) checks in
+// straight away after sign-in. One check-in per Google account and per phone, per service.
+export default function CheckInForm() {
+  const [chars, setChars] = useState<string[]>(Array(CODE_LENGTH).fill(""))
+  const [status, setStatus] = useState<Status>("loading")
+  const [service, setService] = useState<string | null>(null)
+  const [member, setMember] = useState<Member | null>(null)
+  const [linkCode, setLinkCode] = useState("")
+  const [signinFailed, setSigninFailed] = useState(false)
+  const inputs = useRef<(HTMLInputElement | null)[]>([])
+  const complete = chars.every(Boolean)
+
+  async function send(code: string) {
+    setStatus("sending")
+    try {
+      const res = await fetch("/api/check-in", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, device: deviceId() }) })
+      const { status: result } = (await res.json()) as { status: string }
+      if (result === "ok") setStatus("done")
+      else if (result === "already") setStatus("already")
+      else if (result === "signin") setStatus("signin")
+      else if (result === "invalid") setStatus("wrong")
+      else setStatus("error")
+    } catch {
+      setStatus("error")
+    }
+  }
+
+  // On open: signed in? Already checked in today? Then use the code from the QR link, if any.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const fromLink = clean(params.get("c") ?? params.get("code") ?? "").slice(0, CODE_LENGTH)
+    const failed = params.get("signin") === "failed"
+    if (fromLink || failed) window.history.replaceState(null, "", window.location.pathname)
+    const device = deviceId()
+    fetch(`/api/check-in${device ? `?device=${device}` : ""}`)
+      .then((r) => r.json() as Promise<{ member: Member | null; service: string | null }>)
+      .catch(() => ({ member: null, service: null }))
+      .then(({ member: who, service: done }) => {
+        setMember(who)
+        setLinkCode(fromLink)
+        setSigninFailed(failed)
+        if (fromLink.length === CODE_LENGTH) setChars(fromLink.split(""))
+        if (done) {
+          setService(done)
+          setStatus("already")
+        } else if (!who) {
+          setStatus("signin")
+        } else if (fromLink.length === CODE_LENGTH) {
+          send(fromLink)
+        } else {
+          setStatus("idle")
+        }
+      })
+  }, [])
+
+  async function signInWithGoogle() {
+    // Come back to this page (with the QR code, if there was one) once Google is done
+    const next = `/check-in${linkCode ? `?c=${linkCode}` : ""}`
+    await supabaseBrowser().auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`, queryParams: { prompt: "select_account" } },
+    })
+  }
+
+  async function switchAccount() {
+    await supabaseBrowser().auth.signOut()
+    setMember(null)
+    setStatus("signin")
+  }
+
+  function setChar(index: number, value: string) {
+    if (status === "wrong" || status === "error") setStatus("idle")
+    const char = clean(value).slice(-1)
+    setChars((prev) => {
+      const next = [...prev]
+      next[index] = char
+      return next
+    })
+    // Move to the next box after typing
+    if (char && index < CODE_LENGTH - 1) inputs.current[index + 1]?.focus()
+  }
+
+  function handleKeyDown(index: number, e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Backspace" && !chars[index] && index > 0) inputs.current[index - 1]?.focus()
+    if (e.key === "ArrowLeft" && index > 0) inputs.current[index - 1]?.focus()
+    if (e.key === "ArrowRight" && index < CODE_LENGTH - 1) inputs.current[index + 1]?.focus()
+  }
+
+  // Pasting the whole code into any box fills all three
+  function handlePaste(e: ClipboardEvent<HTMLInputElement>) {
+    const pasted = clean(e.clipboardData.getData("text")).slice(0, CODE_LENGTH)
+    if (!pasted) return
+    e.preventDefault()
+    setChars(Array.from({ length: CODE_LENGTH }, (_, i) => pasted[i] ?? ""))
+    inputs.current[pasted.length - 1]?.focus()
+  }
+
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (complete && (status === "idle" || status === "wrong" || status === "error")) send(chars.join(""))
+  }
+
+  // Checked in (just now, or earlier today)
+  if (status === "done" || status === "already") {
+    return (
+      <div role="status" className="mt-8 flex animate-fade-in flex-col items-center gap-4">
+        <span className="flex size-16 items-center justify-center rounded-full bg-[#5c8e13]/15 text-[#5c8e13]">
+          <CircleCheck className="size-9" strokeWidth={1.75} />
+        </span>
+        <p className="font-serif text-[22px] font-semibold text-[#1c1c1c]">{status === "done" ? "You're checked in!" : "You've already checked in"}</p>
+        <p className="max-w-[320px] text-[14px] leading-[1.55] text-[#1c1c1c]/70">
+          {status === "done"
+            ? `Welcome to service${member ? `, ${member.name.split(" ")[0]}` : ""}. You only need to check in once.`
+            : `You're already counted${service ? ` for ${service}` : " for this service"}. Each person and each phone checks in once.`}
+        </p>
+      </div>
+    )
+  }
+
+  // Step 1: sign in with Google
+  if (status === "signin") {
+
+##### ./lib/admin/transport.ts
+"use client"
+
+import type { TagTone } from "@/components/admin/ui"
+
+export type TripRow = { id: string; direction: "school_to_church" | "church_to_school"; departs_at: string; pickup: string; seats: number; is_open: boolean; seats_left: number }
+export type TripStatus = "open" | "scheduled" | "full" | "closed"
+
+export const directionLabel = { school_to_church: "School → Church", church_to_school: "Church → School" } as const
+
+// Open = bookable this week; Scheduled = bookable but more than a week away
+export function tripStatus(t: TripRow): TripStatus {
+  if (!t.is_open || new Date(t.departs_at) < new Date()) return "closed"
+  if (t.seats_left <= 0) return "full"
+  return new Date(t.departs_at).getTime() - Date.now() > 7 * 864e5 ? "scheduled" : "open"
+}
+
+export const tripStatusTag: Record<TripStatus, TagTone> = { open: "green", scheduled: "blue", full: "red", closed: "grey" }
+
+// Lagos date/time parts for the edit form, and back to an ISO timestamp
+export function splitLagos(iso: string) {
+  const d = new Date(iso)
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(d)
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit", hour12: false }).format(d)
+  return { date, time }
+}
+export const joinLagos = (date: string, time: string) => new Date(`${date}T${time}:00+01:00`).toISOString()
+
+##### ./supabase/migrations/20261019000000_init.sql
+-- =====================================================================
+-- RCF Unilorin PS — database schema (Supabase / Postgres)
+-- Run once in Supabase: SQL Editor → New query → paste → Run.
+--
+-- Roles follow the Figma "Roles & Permissions" frame:
+--   super_admin — everything
+--   admin       — day-to-day modules; no Giving, Users & roles, Activity log, or deleting content
+-- RLS (Row Level Security) enforces this in the database, so it holds even if the UI has a bug.
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------- Admin profiles (one per Supabase Auth user) ----------
+
+create type admin_role as enum ('super_admin', 'admin');
+create type admin_status as enum ('active', 'invited', 'inactive');
+
+create table profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  full_name text not null default '',
+  email text not null unique,
+  role admin_role not null default 'admin',
+  status admin_status not null default 'invited',
+  last_active_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- Helpers used by the policies below
+create or replace function is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and status = 'active');
+$$;
+
+create or replace function is_super_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and status = 'active' and role = 'super_admin');
+$$;
+
+-- New auth users (from an invite) get a profile automatically
+create or replace function handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into profiles (id, email, full_name, role, status)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+    coalesce((new.raw_user_meta_data ->> 'role')::admin_role, 'admin'),
+    'invited'
+  );
+  return new;
+end;
+$$;
+
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function handle_new_user();
+
+-- ---------- Activity log (insert-only; nobody can edit or delete entries) ----------
+
+create type log_module as enum ('content', 'giving', 'check-in', 'users', 'transport', 'testimonies', 'messages');
+
+create table activity_log (
+  id bigint generated always as identity primary key,
+  actor_id uuid references profiles (id) on delete set null,
+  action text not null,
+  module log_module not null,
+  created_at timestamptz not null default now()
+);
+
+create or replace function log_activity(p_action text, p_module log_module) returns void
+language sql security definer set search_path = public as $$
+  insert into activity_log (actor_id, action, module) values (auth.uid(), p_action, p_module);
+$$;
+
+-- ---------- Check-in ----------
+
+create table services (
+  key text primary key,                -- 'sunday' | 'tuesday' | 'thursday'
+  name text not null,                  -- 'Sunday Service'
+  time_label text not null,            -- '7:20 AM WAT'
+  sort int not null default 0
+);
+
+insert into services (key, name, time_label, sort) values
+  ('sunday', 'Sunday Service', '7:20 AM WAT', 1),
+  ('tuesday', 'Tuesday Bible Study', '6:15 PM WAT', 2),
+  ('thursday', 'Thursday Prayer Meeting', '6:15 PM WAT', 3);
+
+-- One row per service per day: the code announced and whether check-in is open
+create table checkin_sessions (
+  id uuid primary key default gen_random_uuid(),
+  service_key text not null references services (key),
+  service_date date not null default (now() at time zone 'Africa/Lagos')::date,
+  code text not null check (code ~ '^[0-9A-Z]{3}$'),
+  is_open boolean not null default true,
+  created_by uuid references profiles (id),
+  created_at timestamptz not null default now(),
+  unique (service_key, service_date)
+);
+
+create table checkins (
+  id bigint generated always as identity primary key,
+  session_id uuid not null references checkin_sessions (id) on delete cascade,
+  device_id text,                      -- random id kept in the member's browser, stops double counting
+  created_at timestamptz not null default now(),
+  unique (session_id, device_id)
+);
+
+-- Public check-in page calls this with the 3-character code. Returns true when counted.
+create or replace function check_in(p_code text, p_device_id text) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare s_id uuid;
+begin
+  select id into s_id from checkin_sessions
+   where code = upper(p_code) and is_open
+     and service_date = (now() at time zone 'Africa/Lagos')::date
+   limit 1;
+  if s_id is null then return false; end if;
+  insert into checkins (session_id, device_id) values (s_id, p_device_id) on conflict do nothing;
+  return true;
+end;
+$$;
+
+-- ---------- Transport ----------
+
+create type trip_direction as enum ('school_to_church', 'church_to_school');
+create type booking_status as enum ('booked', 'boarded', 'no_show', 'cancelled');
+
+create table trips (
+  id uuid primary key default gen_random_uuid(),
+  direction trip_direction not null,
+  departs_at timestamptz not null,
+  pickup text not null,
+  seats int not null check (seats > 0),
+  is_open boolean not null default true,
+  created_by uuid references profiles (id),
+  created_at timestamptz not null default now()
+);
+
+create table bookings (
+  id uuid primary key default gen_random_uuid(),
+  trip_id uuid not null references trips (id) on delete cascade,
+  rider_name text not null,
+  phone text not null,
+  status booking_status not null default 'booked',
+  created_at timestamptz not null default now(),
+  unique (trip_id, phone)
+);
+
+
+##### ./supabase/migrations/20261019010000_admin_flows.sql
+-- =====================================================================
+-- RCF Unilorin PS — second migration: sign-in helpers and starter data.
+-- Run after 20261019000000_init.sql (SQL Editor → New query → paste → Run).
+-- =====================================================================
+
+-- An invited admin who has just set their password becomes active.
+create or replace function activate_me() returns void
+language sql security definer set search_path = public as $$
+  update profiles set status = 'active', last_active_at = now()
+   where id = auth.uid() and status = 'invited';
+$$;
+
+-- Called on sign-in so "Last active" on Users and roles stays current.
+create or replace function touch_last_active() returns void
+language sql security definer set search_path = public as $$
+  update profiles set last_active_at = now() where id = auth.uid();
+$$;
+
+-- Lets a signed-in admin update their own display name (but not their role or status).
+create or replace function set_my_name(p_name text) returns void
+language sql security definer set search_path = public as $$
+  update profiles set full_name = p_name where id = auth.uid();
+$$;
+
+grant execute on function activate_me() to authenticated;
+grant execute on function touch_last_active() to authenticated;
+grant execute on function set_my_name(text) to authenticated;
+
+-- Starter "Other church needs" (images fall back to the site's bundled photos until you upload new ones)
+insert into church_needs (name, visible, sort)
+select * from (values
+  ('Church bus fund', true, 1),
+  ('Hostel outreach', true, 2),
+  ('Media equipment', false, 3),
+  ('Solar power', true, 4)
+) as v(name, visible, sort)
+where not exists (select 1 from church_needs);
+
+##### ./supabase/migrations/20261020000000_access_checkin_transport.sql
+-- =====================================================================
+-- RCF Unilorin PS — third migration
+--   1. Choose which pages each Admin can open (Super Admins still see everything)
+--   2. One check-in per phone per service, with a clear "already checked in" answer
+--   3. Cancel bookings to free seats; cancelled riders can book again
+-- Run after the first two (SQL Editor → New query → paste → Run).
+-- =====================================================================
+
+-- ---------- 1. Page access per admin ----------
+-- The pages an Admin can be given. Giving, Users & roles and the Activity Log stay Super Admin only.
+alter table profiles
+  add column if not exists modules text[] not null
+  default array['check-in', 'transport', 'sermons', 'events', 'testimonies', 'messages'];
+
+alter table profiles drop constraint if exists profiles_modules_check;
+alter table profiles add constraint profiles_modules_check
+  check (modules <@ array['check-in', 'transport', 'sermons', 'events', 'testimonies', 'messages']);
+
+-- New invites can carry their page list in the invite metadata
+create or replace function handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into profiles (id, email, full_name, role, status, modules)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+    coalesce((new.raw_user_meta_data ->> 'role')::admin_role, 'admin'),
+    'invited',
+    coalesce(
+      (select array_agg(m) from jsonb_array_elements_text(new.raw_user_meta_data -> 'modules') m),
+      array['check-in', 'transport', 'sermons', 'events', 'testimonies', 'messages']
+    )
+  );
+  return new;
+end;
+$$;
+
+-- True when the signed-in admin is active and may use this page
+create or replace function has_module(p_module text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from profiles
+     where id = auth.uid() and status = 'active'
+       and (role = 'super_admin' or p_module = any (modules))
+  );
+$$;
+grant execute on function has_module(text) to authenticated;
+
+-- Check-in
+drop policy if exists "admins manage sessions" on checkin_sessions;
+drop policy if exists "admins read checkins" on checkins;
+create policy "check-in admins manage sessions" on checkin_sessions for all using (has_module('check-in')) with check (has_module('check-in'));
+create policy "check-in admins read checkins" on checkins for select using (has_module('check-in'));
+
+-- Transport
+drop policy if exists "admins add trips" on trips;
+drop policy if exists "admins edit trips" on trips;
+drop policy if exists "admins manage bookings" on bookings;
+create policy "transport admins add trips" on trips for insert with check (has_module('transport'));
+create policy "transport admins edit trips" on trips for update using (has_module('transport')) with check (has_module('transport'));
+create policy "transport admins manage bookings" on bookings for all using (has_module('transport')) with check (has_module('transport'));
+
+-- Sermons
+drop policy if exists "read sermons" on sermons;
+drop policy if exists "admins add sermons" on sermons;
+drop policy if exists "admins edit sermons" on sermons;
+create policy "read sermons" on sermons for select using (status = 'published' or has_module('sermons'));
+create policy "sermon admins add" on sermons for insert with check (has_module('sermons'));
+create policy "sermon admins edit" on sermons for update using (has_module('sermons')) with check (has_module('sermons'));
+
+-- Events
+drop policy if exists "read events" on events;
+drop policy if exists "admins add events" on events;
+drop policy if exists "admins edit events" on events;
+create policy "read events" on events for select using (status = 'published' or has_module('events'));
+create policy "event admins add" on events for insert with check (has_module('events'));
+create policy "event admins edit" on events for update using (has_module('events')) with check (has_module('events'));
+
+-- Testimonies & prayer
+drop policy if exists "admins read submissions" on submissions;
+drop policy if exists "admins review submissions" on submissions;
+create policy "testimony admins read" on submissions for select using (has_module('testimonies'));
+create policy "testimony admins review" on submissions for update using (has_module('testimonies')) with check (has_module('testimonies'));
+
+-- Messages
+drop policy if exists "admins read messages" on messages;
+drop policy if exists "admins update messages" on messages;
+drop policy if exists "admins reply" on message_replies;
+create policy "message admins read" on messages for select using (has_module('messages'));
+create policy "message admins update" on messages for update using (has_module('messages')) with check (has_module('messages'));
+create policy "message admins reply" on message_replies for all using (has_module('messages')) with check (has_module('messages'));
+
+-- Uploads: sermon audio needs Sermons; site images need Events (posters) or Super Admin (church needs)
+drop policy if exists "admins upload media" on storage.objects;
+drop policy if exists "admins update media" on storage.objects;
+create policy "admins upload media" on storage.objects for insert with check (
+  (bucket_id = 'sermon-audio' and has_module('sermons'))
+  or (bucket_id = 'site-media' and (has_module('events') or has_module('sermons') or is_super_admin()))
+);
+create policy "admins update media" on storage.objects for update using (
+  (bucket_id = 'sermon-audio' and has_module('sermons'))
+  or (bucket_id = 'site-media' and (has_module('events') or has_module('sermons') or is_super_admin()))
+);
+
+
+-- ---------- 2. One check-in per phone ----------
+-- Each phone has two ids: one in a cookie and one in the browser's storage. Clearing one isn't enough to
+-- check in twice. Returns 'ok', 'already', or 'invalid' (wrong code, or check-in closed).
+drop function if exists check_in(text, text);
+create or replace function check_in(p_code text, p_device_id text, p_alt_id text default null) returns text
+language plpgsql security definer set search_path = public as $$
+declare s_id uuid;
+begin
+  if coalesce(p_device_id, '') = '' then return 'invalid'; end if;
+  select id into s_id from checkin_sessions
+   where code = upper(trim(p_code)) and is_open
+     and service_date = (now() at time zone 'Africa/Lagos')::date
+   limit 1;
+  if s_id is null then return 'invalid'; end if;
+  if exists (select 1 from checkins where session_id = s_id and device_id in (p_device_id, coalesce(p_alt_id, p_device_id))) then
+    return 'already';
+  end if;
+  insert into checkins (session_id, device_id) values (s_id, p_device_id) on conflict do nothing;
+  return 'ok';
+end;
+$$;
+
+-- Which of today's services this phone has already checked in to (shown when the page opens)
+create or replace function my_checkin_today(p_device_id text, p_alt_id text default null) returns text
+language sql stable security definer set search_path = public as $$
+  select s.name
+    from checkins c
+    join checkin_sessions cs on cs.id = c.session_id
+    join services s on s.key = cs.service_key
+   where cs.service_date = (now() at time zone 'Africa/Lagos')::date
+     and c.device_id in (p_device_id, coalesce(p_alt_id, p_device_id))
+   order by c.created_at desc
+   limit 1;
+$$;
+
+grant execute on function check_in(text, text, text) to anon, authenticated;
+grant execute on function my_checkin_today(text, text) to anon, authenticated;
+
+
+-- ---------- 3. Cancelling bookings ----------
+-- When a booking was cancelled; cancelled seats no longer count, so they open up for others
+alter table bookings add column if not exists cancelled_at timestamptz;
+
+-- Booking again after a cancellation brings the booking back (if there's still a seat).
+
+##### ./supabase/migrations/20261020010000_google_checkin.sql
+-- =====================================================================
+-- RCF Unilorin PS — fourth migration: check in with Google
+--   Members sign in with Google to check in: one check-in per Google account and per phone, with names.
+--   Members share Supabase Auth with admins, so this also makes sure a member never becomes an admin.
+-- Run after 20261020000000_access_checkin_transport.sql.
+-- =====================================================================
+
+-- Only invited people get an admin profile. Google sign-ins (members) get none, so they can't open the
+-- dashboard and every admin policy (is_admin / has_module) says no to them.
+create or replace function handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.invited_at is null and not (coalesce(new.raw_user_meta_data, '{}'::jsonb) ? 'role') then
+    return new;
+  end if;
+  insert into profiles (id, email, full_name, role, status, modules)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+    coalesce((new.raw_user_meta_data ->> 'role')::admin_role, 'admin'),
+    'invited',
+    coalesce(
+      (select array_agg(m) from jsonb_array_elements_text(new.raw_user_meta_data -> 'modules') m),
+      array['check-in', 'transport', 'sermons', 'events', 'testimonies', 'messages']
+    )
+  );
+  return new;
+end;
+$$;
+
+-- Only admins write to the Activity Log (members are signed in too now)
+create or replace function log_activity(p_action text, p_module log_module) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_admin() then return; end if;
+  insert into activity_log (actor_id, action, module) values (auth.uid(), p_action, p_module);
+end;
+$$;
+
+-- Who checked in
+alter table checkins add column if not exists user_id uuid references auth.users (id) on delete set null;
+alter table checkins add column if not exists member_name text;
+alter table checkins add column if not exists member_email text;
+create unique index if not exists checkins_one_per_account on checkins (session_id, user_id);
+
+-- Returns 'ok', 'already', 'invalid' (wrong code / closed) or 'signin' (not signed in)
+drop function if exists check_in(text, text, text);
+create or replace function check_in(p_code text, p_device_id text, p_alt_id text default null) returns text
+language plpgsql security definer set search_path = public as $$
+declare s_id uuid; u auth.users;
+begin
+  if auth.uid() is null then return 'signin'; end if;
+  if coalesce(p_device_id, '') = '' then return 'invalid'; end if;
+  select * into u from auth.users where id = auth.uid();
+  select id into s_id from checkin_sessions
+   where code = upper(trim(p_code)) and is_open
+     and service_date = (now() at time zone 'Africa/Lagos')::date
+   limit 1;
+  if s_id is null then return 'invalid'; end if;
+  if exists (
+    select 1 from checkins
+     where session_id = s_id
+       and (user_id = u.id or device_id in (p_device_id, coalesce(p_alt_id, p_device_id)))
+  ) then
+    return 'already';
+  end if;
+  insert into checkins (session_id, device_id, user_id, member_name, member_email)
+  values (
+    s_id, p_device_id, u.id,
+    coalesce(u.raw_user_meta_data ->> 'full_name', u.raw_user_meta_data ->> 'name', split_part(u.email, '@', 1)),
+    u.email
+  )
+  on conflict do nothing;
+  return 'ok';
+end;
+$$;
+
+-- Today's service this account or phone has already checked in to
+drop function if exists my_checkin_today(text, text);
+create or replace function my_checkin_today(p_device_id text, p_alt_id text default null) returns text
+language sql stable security definer set search_path = public as $$
+  select s.name
+    from checkins c
+    join checkin_sessions cs on cs.id = c.session_id
+    join services s on s.key = cs.service_key
+   where cs.service_date = (now() at time zone 'Africa/Lagos')::date
+     and ((auth.uid() is not null and c.user_id = auth.uid())
+          or c.device_id in (p_device_id, coalesce(p_alt_id, p_device_id)))
+   order by c.created_at desc
+   limit 1;
+$$;
+
+grant execute on function check_in(text, text, text) to anon, authenticated;
+grant execute on function my_checkin_today(text, text) to anon, authenticated;
+
+##### ./supabase/migrations/20261020020000_programs_reset.sql
+-- =====================================================================
+-- RCF Unilorin PS — fifth migration: other programs + resetting a day's check-in
+--   • Check-In admins can add programs besides the three weekly services (vigils, conferences, outreaches…)
+--     and hide ones that are over. Hidden programs keep their attendance history.
+--   • Check-In admins can reset a day's check-in (removes that day's code and its check-ins).
+--   • Several programs on the same day: a member checked in to one can still check in to the next.
+-- Run after 20261020010000_google_checkin.sql.
+-- =====================================================================
+
+alter table services add column if not exists active boolean not null default true;
+alter table services add column if not exists created_by uuid references profiles (id) on delete set null;
+alter table services add column if not exists created_at timestamptz not null default now();
+
+create policy "check-in admins add programs" on services for insert with check (has_module('check-in'));
+create policy "check-in admins edit programs" on services for update using (has_module('check-in')) with check (has_module('check-in'));
+-- (No delete: programs are hidden instead, so old attendance keeps its name.)
+
+-- Resetting a day = deleting its session; its check-ins go with it (on delete cascade).
+-- The existing "check-in admins manage sessions" policy already allows this.
+
+-- On opening the check-in page: say "already checked in" only when there's no open session today
+-- that this account / phone hasn't checked in to yet.
+drop function if exists my_checkin_today(text, text);
+create or replace function my_checkin_today(p_device_id text, p_alt_id text default null) returns text
+language plpgsql stable security definer set search_path = public as $$
+declare done_name text;
+begin
+  if exists (
+    select 1 from checkin_sessions cs
+     where cs.service_date = (now() at time zone 'Africa/Lagos')::date and cs.is_open
+       and not exists (
+         select 1 from checkins c
+          where c.session_id = cs.id
+            and ((auth.uid() is not null and c.user_id = auth.uid())
+                 or c.device_id in (p_device_id, coalesce(p_alt_id, p_device_id)))
+       )
+  ) then
+    return null;
+  end if;
+
+  select s.name into done_name
+    from checkins c
+    join checkin_sessions cs on cs.id = c.session_id
+    join services s on s.key = cs.service_key
+   where cs.service_date = (now() at time zone 'Africa/Lagos')::date
+     and ((auth.uid() is not null and c.user_id = auth.uid())
+          or c.device_id in (p_device_id, coalesce(p_alt_id, p_device_id)))
+   order by c.created_at desc
+   limit 1;
+  return done_name;
+end;
+$$;
+grant execute on function my_checkin_today(text, text) to anon, authenticated;

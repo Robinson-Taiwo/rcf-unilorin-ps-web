@@ -91,10 +91,10 @@ export default function BoardingListPage() {
       <div className="flex flex-col gap-8">
         <AdminHeader
           pill="Transport · Boarding list"
-          title={trip ? `${directionLabel[trip.direction]} · ${fmtDay(trip.departs_at)}` : "Boarding list"}
-          subtitle={trip ? `Departs ${fmtTime(trip.departs_at)} from ${trip.pickup}. Tick riders as they board. Payment is collected on the bus.` : "Loading…"}
+          title={trip ? <>{directionLabel[trip.direction]}<span className="max-sm:hidden"> · {fmtDay(trip.departs_at)}</span></> : "Boarding list"}
+          subtitle={trip ? <><span className="sm:hidden">{fmtDay(trip.departs_at)} · {fmtTime(trip.departs_at)} · {trip.pickup}</span><span className="max-sm:hidden">{`Departs ${fmtTime(trip.departs_at)} from ${trip.pickup}. Tick riders as they board. Payment is collected on the bus.`}</span></> : "Loading…"}
           action={
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3 max-md:hidden">
               <button
                 type="button"
                 disabled={!all.length}
@@ -110,14 +110,14 @@ export default function BoardingListPage() {
           }
         />
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           <StatCard label="Booked" value={riders.length} note={trip ? `of ${trip.seats} seats` : ""} />
           <StatCard label="Boarded" value={boarded} note="so far" tone="green" />
           <StatCard label="Not here yet" value={waiting.length} note={waiting.length ? "Booked, not boarded" : "Everyone booked is on"} tone={waiting.length ? "red" : "grey"} />
           <StatCard label="Seats left" value={trip ? seatsLeft : "—"} note={trip?.is_open ? "Open for booking" : "Booking closed"} tone={seatsLeft ? "green" : "grey"} />
         </div>
 
-        <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+        <section className={`${adminCard} flex flex-col gap-5 p-5 max-sm:bg-transparent max-sm:p-0 sm:p-7`}>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-4">
               <h2 className={cardTitle}>Riders</h2>
@@ -160,6 +160,46 @@ export default function BoardingListPage() {
           {adding && view === "active" && trip && <AddRider tripId={trip.id} seatsLeft={seatsLeft} existing={all} onDone={() => { setAdding(false); reload() }} />}
           {error && <p role="alert" className="text-sm text-[#d32f2f]">{error}</p>}
 
+          <ul className="flex flex-col gap-2.5 md:hidden">
+            {shown.map((r) => (
+              <li key={r.id} className={`rounded-[20px] bg-white px-4 py-3.5 ${r.status === "cancelled" ? "opacity-70" : ""}`}>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`${r.rider_name} boarded`}
+                    checked={r.status === "boarded"}
+                    disabled={r.status === "cancelled"}
+                    onChange={(e) => setStatus(r, e.target.checked ? "boarded" : "booked")}
+                    className="size-6 shrink-0 cursor-pointer accent-[#00a8e8] disabled:cursor-not-allowed"
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate text-[16px] text-[#1c1c1c]">{r.rider_name}</span>
+                    <a href={`tel:${r.phone.replace(/[^\d+]/g, "")}`} className="w-fit text-[13px] text-[#8a8d93]">{mask(r.phone)}</a>
+                  </span>
+                  <Tag tone={statusTag[r.status]}>{statusLabel[r.status]}</Tag>
+                </div>
+                {r.status !== "boarded" && (
+                  <div className="mt-2.5 flex gap-5 border-t border-[#e0e0e1] pt-2.5 text-[13px] font-semibold">
+                    {r.status === "cancelled" ? (
+                      <button type="button" disabled={!seatsLeft} onClick={() => setStatus(r, "booked")} className="cursor-pointer text-[#00a8e8] disabled:opacity-50">Restore</button>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => setStatus(r, r.status === "no_show" ? "booked" : "no_show")} className="cursor-pointer text-[#00a8e8]">
+                          {r.status === "no_show" ? "Undo no-show" : "No-show"}
+                        </button>
+                        <button type="button" onClick={() => setStatus(r, "cancelled")} className="cursor-pointer text-[#d32f2f]">Cancel seat</button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+            {data && shown.length === 0 && (
+              <li className="py-8 text-center text-[15px] text-[#8a8d93]">{query ? `No riders match “${query}”.` : view === "active" ? "No bookings yet." : "No cancelled bookings."}</li>
+            )}
+          </ul>
+
+          <div className="hidden md:block">
           <TableScroll minWidth={780}>
             <div className={`grid ${cols} gap-4 border-b border-[#e0e0e1] pb-3 ${th}`}>
               <span>Boarded</span><span>Rider</span><span>{view === "active" ? "Booked at" : "Cancelled at"}</span><span>Status</span><span />
@@ -205,11 +245,15 @@ export default function BoardingListPage() {
               )}
             </ul>
           </TableScroll>
+          </div>
 
           <Notice icon={<UserMinus className="size-4" />}>
             Cancelled riders can book again from the website if seats are still open. Marking a no-show keeps the seat taken; cancel to free it.
           </Notice>
         </section>
+        <button type="button" disabled={!trip} onClick={toggleTrip} className={`${adminButton.neutral()} w-full md:hidden`}>
+          {trip?.is_open === false ? "Reopen trip" : "Close trip"}
+        </button>
       </div>
     </ModuleGate>
   )

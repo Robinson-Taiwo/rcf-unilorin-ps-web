@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { Bus, CircleCheck, Lock, Mail, MessageCircle, QrCode } from "lucide-react"
+import { Bus, ChevronRight, CircleCheck, Lock, Mail, MessageCircle, QrCode } from "lucide-react"
 import { useAdmin } from "@/components/admin/admin-shell"
 import { AdminHeader, Avatar, StatCard, adminButton, adminCaps, adminCard, cardTitle } from "@/components/admin/ui"
 import { db, must, timeAgo, todayLagos, useLoad } from "@/lib/admin/data"
@@ -89,14 +89,14 @@ export default function Overview() {
       <AdminHeader
         pill="Overview"
         title={`${greeting()}, ${firstName}`}
-        subtitle="Here is what needs attention across the fellowship today."
+        subtitle={<><span className="sm:hidden">What needs attention today.</span><span className="max-sm:hidden">Here is what needs attention across the fellowship today.</span></>}
         action={
           has.checkIn ? (
-            <Link href="/admin/check-in" className={adminButton.primary()}>
+            <Link href="/admin/check-in" className={`${adminButton.primary()} max-sm:hidden`}>
               <QrCode className="size-[18px]" /> Open check-in
             </Link>
           ) : has.transport ? (
-            <Link href="/admin/transport" className={adminButton.primary()}>
+            <Link href="/admin/transport" className={`${adminButton.primary()} max-sm:hidden`}>
               <Bus className="size-[18px]" /> Open transport
             </Link>
           ) : undefined
@@ -104,11 +104,11 @@ export default function Overview() {
       />
 
       {(has.checkIn || has.transport || has.reviews || has.events) && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {has.checkIn && <StatCard label="Check-ins today" value={loading ? "—" : checkins} note={openSession?.services ? `${openSession.services.name} · ${openSession.services.time_label}` : "No service today yet"} tone={checkins ? "green" : "grey"} />}
-          {has.transport && <StatCard label="Seats booked" value={trip ? `${booked} / ${trip.seats}` : "—"} note={trip ? `${directionLabel[trip.direction]} · next trip` : "No upcoming trips"} />}
-          {has.reviews && <StatCard label="Pending reviews" value={loading ? "—" : data?.subs.length ?? 0} note={`${testimonies} testimonies · ${prayers} prayer points`} tone={data?.subs.length ? "red" : "grey"} />}
-          {has.events && <StatCard label="Upcoming events" value={loading ? "—" : data?.events.length ?? 0} note={data?.events[0] ? `Next: ${data.events[0].title}` : "Nothing scheduled"} />}
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+          {has.checkIn && <StatCard label={<><span className="sm:hidden">Check-ins</span><span className="max-sm:hidden">Check-ins today</span></>} value={loading ? "—" : checkins} note={openSession?.services ? `${openSession.services.name} · ${openSession.services.time_label}` : "No service today yet"} tone={checkins ? "green" : "grey"} />}
+          {has.transport && <StatCard label={<><span className="sm:hidden">Seats</span><span className="max-sm:hidden">Seats booked</span></>} value={trip ? `${booked} / ${trip.seats}` : "—"} note={trip ? `${directionLabel[trip.direction]} · next trip` : "No upcoming trips"} />}
+          {has.reviews && <StatCard label={<><span className="sm:hidden">To review</span><span className="max-sm:hidden">Pending reviews</span></>} value={loading ? "—" : data?.subs.length ?? 0} note={`${testimonies} testimonies · ${prayers} prayer points`} tone={data?.subs.length ? "red" : "grey"} />}
+          {has.events && <StatCard label={<><span className="sm:hidden">Events</span><span className="max-sm:hidden">Upcoming events</span></>} value={loading ? "—" : data?.events.length ?? 0} note={data?.events[0] ? `Next: ${data.events[0].title}` : "Nothing scheduled"} />}
         </div>
       )}
 
@@ -119,7 +119,7 @@ export default function Overview() {
             {attention.map((item) => {
               const Icon = item.icon
               return (
-                <li key={item.title} className="flex flex-wrap items-center gap-4 rounded-[16px] bg-[#f2f2f2] p-4 sm:flex-nowrap">
+                <li key={item.title} className="relative flex items-center gap-3 rounded-[16px] bg-[#f2f2f2] p-3.5 sm:gap-4 sm:p-4">
                   <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#00a8e8]/12 text-[#00a8e8]">
                     <Icon className="size-5" strokeWidth={1.75} />
                   </span>
@@ -127,7 +127,9 @@ export default function Overview() {
                     <span className="text-[15px] font-medium text-[#1c1c1c]">{item.title}</span>
                     <span className="truncate text-[13px] text-[#8a8d93]">{item.detail}</span>
                   </span>
-                  <Link href={item.href} className={`${item.primary ? adminButton.primary("sm") : adminButton.outline("sm")} max-sm:w-full`}>
+                  <Link href={item.href} aria-label={item.title} className="absolute inset-0 rounded-[16px] sm:hidden" />
+                  <ChevronRight className="size-5 shrink-0 text-[#8a8d93] sm:hidden" aria-hidden="true" />
+                  <Link href={item.href} className={`${item.primary ? adminButton.primary("sm") : adminButton.outline("sm")} max-sm:hidden`}>
                     {item.action}
                   </Link>
                 </li>

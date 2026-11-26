@@ -177,11 +177,11 @@ export const th = "text-[11px] leading-none font-medium uppercase tracking-[0.14
 
 const statTones = { green: "text-[#5c8e13]", red: "text-[#d32f2f]", grey: "text-[#8a8d93]" }
 
-export function StatCard({ label, value, note, tone = "grey" }: { label: string; value: ReactNode; note: ReactNode; tone?: keyof typeof statTones }) {
+export function StatCard({ label, value, note, tone = "grey" }: { label: ReactNode; value: ReactNode; note: ReactNode; tone?: keyof typeof statTones }) {
   return (
-    <div className={`${adminCard} flex flex-col gap-3 p-6`}>
+    <div className={`${adminCard} flex flex-col gap-2 p-4 sm:gap-3 sm:p-6`}>
       <p className={adminCaps}>{label}</p>
-      <p className="font-serif text-[40px] leading-none font-semibold tracking-[-0.02em] text-[#1c1c1c]">{value}</p>
+      <p className="font-serif text-[32px] leading-none font-semibold sm:text-[40px] tracking-[-0.02em] text-[#1c1c1c]">{value}</p>
       <p className={`text-[13px] ${statTones[tone]}`}>{note}</p>
     </div>
   )

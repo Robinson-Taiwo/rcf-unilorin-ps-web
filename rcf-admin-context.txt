@@ -1,0 +1,2007 @@
+
+##### components/admin/admin-shell.tsx
+"use client"
+
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import Image from "next/image"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { Menu, X } from "lucide-react"
+import logo from "@/public/rcf-logo.png"
+import Sidebar from "@/components/admin/sidebar"
+import { getAdmin, signOut, type AdminUser } from "@/lib/admin/session"
+
+const UserContext = createContext<AdminUser | null>(null)
+
+// Signed-in admin for any admin page/component
+export function useAdmin() {
+  const user = useContext(UserContext)
+  if (!user) throw new Error("useAdmin must be used inside AdminShell")
+  return user
+}
+
+// Dark page with the sidebar on the left and a light rounded panel for the page (Figma dashboard frames).
+// Phones/tablets: a top bar with the menu button; the sidebar slides in as a drawer.
+// Loads the signed-in admin from Supabase; sends anyone signed out or deactivated to /admin/sign-in.
+export default function AdminShell({ children }: { children: ReactNode }) {
+  const router = useRouter()
+  const [user, setUser] = useState<AdminUser | null>(null)
+  const [drawer, setDrawer] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    getAdmin().then(async (admin) => {
+      if (cancelled) return
+      if (!admin || admin.status !== "active") {
+        await signOut()
+        router.replace("/admin/sign-in")
+        return
+      }
+      setUser(admin)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [router])
+
+  if (!user) {
+    return <div className="min-h-svh bg-[#1d1c1c]" aria-busy="true" />
+  }
+
+  return (
+    <UserContext.Provider value={user}>
+      <div className="min-h-svh bg-[#1d1c1c]">
+
+        {/* Desktop sidebar */}
+        <aside className="fixed inset-y-0 left-0 hidden w-[260px] lg:block">
+          <Sidebar user={user} />
+        </aside>
+
+        {/* Phone/tablet top bar */}
+        <header className="sticky top-0 z-40 flex h-16 items-center justify-between bg-[#1d1c1c]/95 px-5 backdrop-blur-md lg:hidden">
+          <Link href="/admin" className="flex items-center gap-2.5">
+            <Image src={logo} alt="" className="size-9" />
+            <span className="font-serif text-[17px] text-white">RCF UNILORIN PS</span>
+          </Link>
+          <button type="button" aria-label="Open menu" onClick={() => setDrawer(true)} className="flex size-9 cursor-pointer items-center justify-center text-white">
+            <Menu className="size-6" strokeWidth={1.75} />
+          </button>
+        </header>
+
+        {/* Phone/tablet drawer */}
+        {drawer && (
+          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Admin menu">
+            <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="absolute inset-0 animate-fade-in bg-black/60 [animation-duration:0.25s]" />
+            <div className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] animate-fade-in bg-[#1d1c1c] [animation-duration:0.25s]">
+              <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="absolute top-5 right-4 z-10 flex size-8 cursor-pointer items-center justify-center text-white/70 hover:text-white">
+                <X className="size-5" />
+              </button>
+              <Sidebar user={user} onNavigate={() => setDrawer(false)} />
+            </div>
+          </div>
+        )}
+
+        {/* Page panel */}
+        <div className="p-2.5 pt-0 lg:ml-[260px] lg:p-5">
+          <main className="min-h-[calc(100svh-74px)] rounded-[20px] bg-[#d9d9d9] p-5 sm:p-8 lg:min-h-[calc(100svh-40px)] lg:rounded-[24px] lg:p-10">
+            {children}
+          </main>
+        </div>
+
+      </div>
+    </UserContext.Provider>
+  )
+}
+
+##### components/admin/sidebar.tsx
+"use client"
+
+import Image from "next/image"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
+import { Bus, CalendarDays, CircleCheck, FileText, Gift, House, LogOut, Mail, MessageCircle, Mic, Users, type LucideIcon } from "lucide-react"
+import logo from "@/public/rcf-logo.png"
+import { can, roleLabel, type Permission } from "@/lib/admin/permissions"
+import { initials, signOut, type AdminUser } from "@/lib/admin/session"
+import { db, useLoad } from "@/lib/admin/data"
+import { adminCaps } from "@/components/admin/ui"
+
+type Item = { label: string; href: string; icon: LucideIcon; permission: Permission; badge?: string }
+
+// Figma sidebar. MANAGE: the day-to-day modules (Giving only for Super Admins).
+// ADMINISTRATION: Users & Roles and Activity Log, Super Admins only.
+// Items the signed-in admin can't use are left out (Admins see only the pages they were given).
+const manage: Item[] = [
+  { label: "Dashboard", href: "/admin", icon: House, permission: "dashboard" },
+  { label: "Check-In", href: "/admin/check-in", icon: CircleCheck, permission: "check-in" },
+  { label: "Transport", href: "/admin/transport", icon: Bus, permission: "transport" },
+  { label: "Giving", href: "/admin/giving", icon: Gift, permission: "giving" },
+  { label: "Sermons", href: "/admin/sermons", icon: Mic, permission: "sermons" },
+  { label: "Events", href: "/admin/events", icon: CalendarDays, permission: "events" },
+  { label: "Testimonies & Prayer", href: "/admin/testimonies", icon: MessageCircle, permission: "testimonies", badge: "testimonies" },
+  { label: "Messages", href: "/admin/messages", icon: Mail, permission: "messages", badge: "messages" },
+]
+
+const administration: Item[] = [
+  { label: "Users & Roles", href: "/admin/users", icon: Users, permission: "users" },
+  { label: "Activity Log", href: "/admin/activity", icon: FileText, permission: "activity" },
+]
+
+// 260px dark sidebar (Figma 280): logo + name, role pill, nav, signed-in user at the bottom.
+export default function Sidebar({ user, onNavigate }: { user: AdminUser; onNavigate?: () => void }) {
+  const pathname = usePathname()
+  const router = useRouter()
+
+  // Badge counts: submissions waiting for review, unread messages
+  const { data: badges } = useLoad(async () => {
+    const [subs, msgs] = await Promise.all([
+      can(user, "testimonies") ? db().from("submissions").select("id", { count: "exact", head: true }).eq("status", "pending") : { count: 0 },
+      can(user, "messages") ? db().from("messages").select("id", { count: "exact", head: true }).eq("is_read", false).eq("archived", false) : { count: 0 },
+    ])
+    return { testimonies: subs.count ?? 0, messages: msgs.count ?? 0 } as Record<string, number>
+  }, [pathname])
+
+  const link = (item: Item) => {
+    const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href)
+    const count = item.badge ? badges?.[item.badge] : undefined
+    const Icon = item.icon
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          onClick={onNavigate}
+          aria-current={active ? "page" : undefined}
+          className={`flex h-11 items-center gap-3 rounded-[12px] px-3.5 text-[15px] transition-colors ${
+            active ? "bg-white/10 font-semibold text-white" : "text-white/85 hover:bg-white/5 hover:text-white"
+          }`}
+        >
+          <Icon className="size-[18px] shrink-0" strokeWidth={1.75} />
+          <span className="flex-1 truncate">{item.label}</span>
+          {count ? (
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#00a8e8] text-[11px] font-semibold text-white">{count}</span>
+          ) : null}
+        </Link>
+      </li>
+    )
+  }
+
+  return (
+    <div className="flex h-full flex-col gap-7 p-5">
+      <div className="flex flex-col items-start gap-4 px-1.5">
+        <Link href="/admin" onClick={onNavigate} className="flex items-center gap-3">
+          <Image src={logo} alt="" className="size-10" />
+          <span className="font-serif text-[19px] leading-none text-white">RCF UNILORIN PS</span>
+        </Link>
+        <span className="rounded-full bg-[#00a8e8] px-3 py-1 text-[11px] leading-none font-semibold uppercase tracking-[0.06em] text-white">
+          {roleLabel[user.role]}
+        </span>
+      </div>
+
+      <nav aria-label="Admin" className="flex flex-1 flex-col gap-6 overflow-y-auto">
+        <div className="flex flex-col gap-2.5">
+          <p className={`${adminCaps} px-3.5 text-white/55`}>Manage</p>
+          <ul className="flex flex-col gap-1">{manage.filter((i) => can(user, i.permission)).map(link)}</ul>
+        </div>
+        {administration.some((i) => can(user, i.permission)) && (
+          <div className="flex flex-col gap-2.5">
+            <p className={`${adminCaps} px-3.5 text-white/55`}>Administration</p>
+            <ul className="flex flex-col gap-1">{administration.filter((i) => can(user, i.permission)).map(link)}</ul>
+          </div>
+        )}
+      </nav>
+
+      {/* Signed-in user */}
+      <div className="flex items-center gap-3 rounded-[16px] bg-white/[0.07] p-3.5">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#00a8e8] text-sm font-semibold text-[#1c1c1c]">
+          {initials(user.name)}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-sm font-semibold text-white">{user.name}</span>
+          <span className="text-[12px] text-white/60">{roleLabel[user.role]}</span>
+        </span>
+        <button
+          type="button"
+          aria-label="Sign out"
+          title="Sign out"
+          onClick={async () => {
+            await signOut()
+            router.replace("/admin/sign-in")
+            router.refresh()
+          }}
+          className="flex size-8 cursor-pointer items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+        >
+          <LogOut className="size-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+##### components/admin/ui.tsx
+import type { ReactNode } from "react"
+
+/* =====================================================================
+   Admin UI — styles for the admin area (Figma admin frames).
+   Same colours and fonts as the public site; buttons here are sentence case, as designed.
+   Sizes normalised: 44px buttons, 48px pill inputs, 24px card corners.
+   ===================================================================== */
+
+const buttonBase =
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[10px] font-semibold transition-[background-color,color,border-color,box-shadow,translate] duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00a8e8] disabled:pointer-events-none disabled:opacity-50"
+
+const sizes = { md: "h-11 px-5 text-[15px]", sm: "h-9 px-4 text-[14px]" }
+
+export const adminButton = {
+  primary: (size: keyof typeof sizes = "md") => `${buttonBase} ${sizes[size]} bg-[#00a8e8] text-white hover:bg-[#0096d0] hover:shadow-[0_10px_24px_-12px_rgba(0,168,232,0.9)]`,
+  outline: (size: keyof typeof sizes = "md") => `${buttonBase} ${sizes[size]} border-[1.5px] border-[#00a8e8] text-[#00a8e8] hover:bg-[#00a8e8]/10`,
+  neutral: (size: keyof typeof sizes = "md") => `${buttonBase} ${sizes[size]} border border-[#8a8d93] bg-white text-[#1c1c1c] hover:bg-[#f2f2f2]`,
+  danger: (size: keyof typeof sizes = "md") => `${buttonBase} ${sizes[size]} border border-[#d32f2f]/60 bg-white text-[#d32f2f] hover:bg-[#d32f2f]/5`,
+}
+
+export const adminLabel = "text-sm font-medium text-[#1c1c1c]"
+
+// Pill-shaped input (Figma: fully rounded, grey fill, grey outline)
+const fieldBase =
+  "w-full border border-[#8a8d93]/60 bg-[#e8e8e9] px-5 text-[15px] text-[#1c1c1c] outline-none transition-[border-color,box-shadow,background-color] placeholder:text-[#242323]/50 focus:border-[#00a8e8] focus:ring-4 focus:ring-[#00a8e8]/15"
+
+// Multi-line field: same look, 20px corners
+export const adminTextarea = `${fieldBase} resize-none rounded-[20px] py-3.5 leading-[1.5]`
+
+export const adminInput =
+  "h-12 w-full rounded-full border border-[#8a8d93]/60 bg-[#e8e8e9] px-5 text-[15px] text-[#1c1c1c] outline-none transition-[border-color,box-shadow,background-color] placeholder:text-[#242323]/50 focus:border-[#00a8e8] focus:ring-4 focus:ring-[#00a8e8]/15 aria-[invalid=true]:border-[#d32f2f] aria-[invalid=true]:focus:ring-[#d32f2f]/15"
+
+export const adminCard = "rounded-[24px] bg-white"
+
+export const adminTitle = "font-serif text-[28px] leading-[1.15] font-semibold tracking-[-0.01em] text-[#1c1c1c] lg:text-[34px]"
+
+// Small all-caps label above a group (MANAGE, YOU CAN MANAGE, card headings in stats)
+export const adminCaps = "text-[11px] leading-none font-medium uppercase tracking-[0.14em] text-[#8a8d93]"
+
+// Outlined blue pill above page titles (OVERVIEW, RESTRICTED, ADMIN ACCESS)
+export function AdminPill({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex h-8 items-center rounded-full border border-[#00a8e8] px-4 text-[11px] leading-none font-medium uppercase tracking-[0.14em] text-[#00a8e8]">
+      {children}
+    </span>
+  )
+}
+
+// Page header used by every admin page: pill, title, subtitle, optional action on the right
+export function AdminHeader({ pill, title, subtitle, action }: { pill: string; title: ReactNode; subtitle?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col items-start gap-3.5">
+        <AdminPill>{pill}</AdminPill>
+        <h1 className={adminTitle}>{title}</h1>
+        {subtitle && <p className="text-[15px] text-[#8a8d93]">{subtitle}</p>}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+/* ---------- Status tags (OPEN, CLOSED, PUBLISHED, ADMIN …) ---------- */
+
+const tagTones = {
+  green: "bg-[#5c8e13] text-white",
+  grey: "bg-[#e8e8e9] text-[#3a3a3a]",
+  blue: "bg-[#00a8e8] text-white",
+  red: "bg-[#d32f2f] text-white",
+  yellow: "bg-[#fbbf24] text-[#1c1c1c]",
+  navy: "bg-[#18306e] text-white",
+}
+
+export type TagTone = keyof typeof tagTones
+
+export function Tag({ tone, children }: { tone: TagTone; children: ReactNode }) {
+  return (
+    <span className={`inline-flex h-6 w-fit shrink-0 items-center rounded-full px-3 text-[11px] leading-none font-semibold uppercase tracking-[0.08em] whitespace-nowrap ${tagTones[tone]}`}>
+      {children}
+    </span>
+  )
+}
+
+/* ---------- Filter / tab toggle (ALL · PUBLISHED · DRAFT, SUNDAY · TUESDAY …) ---------- */
+
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  size = "md",
+}: {
+  options: readonly { value: T; label: ReactNode }[]
+  value: T
+  onChange: (v: T) => void
+  label: string
+  size?: "md" | "sm"
+}) {
+  return (
+    <div role="tablist" aria-label={label} className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-[#e8e8e9] p-1 [scrollbar-width:none]">
+      {options.map((o) => {
+        const active = o.value === value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(o.value)}
+            className={`flex shrink-0 cursor-pointer items-center justify-center rounded-full font-medium uppercase tracking-[0.06em] whitespace-nowrap transition-colors ${
+              size === "sm" ? "h-9 px-4 text-[12px]" : "h-10 px-5 text-[13px]"
+            } ${active ? "bg-[#00a8e8] text-white" : "text-[#00a8e8] hover:bg-[#00a8e8]/10"}`}
+          >
+            {o.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ---------- On/off switch (green when on) ---------- */
+
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative h-7 w-[50px] shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${checked ? "bg-[#5c8e13]" : "bg-[#c9c9cb]"}`}
+    >
+      <span className={`absolute top-1 size-5 rounded-full bg-white shadow transition-[left] duration-200 ${checked ? "left-[26px]" : "left-1"}`} />
+    </button>
+  )
+}
+
+/* ---------- Initials avatar ---------- */
+
+const avatarTones = { blue: "bg-[#00a8e8] text-[#1c1c1c]", yellow: "bg-[#fbbf24] text-[#1c1c1c]", grey: "bg-[#e0e0e1] text-[#1c1c1c]" }
+export type AvatarTone = keyof typeof avatarTones
+
+export function Avatar({ name, tone = "blue", size = "md" }: { name: string; tone?: AvatarTone; size?: "sm" | "md" | "lg" }) {
+  const letters = name === "Anonymous" ? "AN" : name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase()
+  const s = { sm: "size-8 text-[12px]", md: "size-10 text-[13px]", lg: "size-12 text-[15px]" }[size]
+  return <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${s} ${avatarTones[tone]}`}>{letters}</span>
+}
+
+/* ---------- Yellow notice ---------- */
+
+export function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 rounded-[14px] bg-[#fdf1cc] px-4 py-3 text-[13px] leading-[1.45] text-[#1c1c1c]">
+      <span className="mt-px shrink-0">{icon}</span>
+      <span>{children}</span>
+    </div>
+  )
+}
+
+/* ---------- Card heading and table header row ---------- */
+
+export const cardTitle = "font-serif text-[22px] font-semibold text-[#1c1c1c]"
+
+// Wrap wide tables so they scroll sideways on small screens instead of squashing
+export function TableScroll({ children, minWidth = 760 }: { children: ReactNode; minWidth?: number }) {
+  return (
+    <div className="-mx-5 overflow-x-auto px-5 sm:-mx-7 sm:px-7">
+      <div style={{ minWidth }}>{children}</div>
+    </div>
+  )
+}
+
+export const th = "text-[11px] leading-none font-medium uppercase tracking-[0.14em] text-[#8a8d93]"
+
+/* ---------- Stat card (dashboard, transport, boarding list) ---------- */
+
+const statTones = { green: "text-[#5c8e13]", red: "text-[#d32f2f]", grey: "text-[#8a8d93]" }
+
+export function StatCard({ label, value, note, tone = "grey" }: { label: string; value: ReactNode; note: ReactNode; tone?: keyof typeof statTones }) {
+  return (
+    <div className={`${adminCard} flex flex-col gap-3 p-6`}>
+      <p className={adminCaps}>{label}</p>
+      <p className="font-serif text-[40px] leading-none font-semibold tracking-[-0.02em] text-[#1c1c1c]">{value}</p>
+      <p className={`text-[13px] ${statTones[tone]}`}>{note}</p>
+    </div>
+  )
+}
+
+##### components/admin/overview.tsx
+"use client"
+
+import Link from "next/link"
+import { Bus, CircleCheck, Lock, Mail, MessageCircle, QrCode } from "lucide-react"
+import { useAdmin } from "@/components/admin/admin-shell"
+import { AdminHeader, Avatar, StatCard, adminButton, adminCaps, adminCard, cardTitle } from "@/components/admin/ui"
+import { db, must, timeAgo, todayLagos, useLoad } from "@/lib/admin/data"
+import { can, modules, superOnly } from "@/lib/admin/permissions"
+
+const directionLabel = { school_to_church: "School → Church", church_to_school: "Church → School" } as const
+
+
+// Which service runs on which weekday (0 = Sunday)
+const serviceForDay: Record<number, { key: string; name: string; time: string }> = {
+  0: { key: "sunday", name: "Sunday", time: "Sunday Service opens 7:20 AM today" },
+  2: { key: "tuesday", name: "Tuesday", time: "Bible Study opens 6:15 PM today" },
+  4: { key: "thursday", name: "Thursday", time: "Prayer Meeting opens 6:15 PM today" },
+}
+
+function greeting() {
+  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", hour: "numeric", hour12: false }).format(new Date()))
+  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
+}
+
+type AttentionItem = { icon: typeof QrCode; title: string; detail: string; action: string; href: string; primary?: boolean }
+
+// Figma "Overview": greeting + Open check-in, four stat cards, "Needs attention", then
+// "Recent activity" for Super Admins or "Your access" for Admins. All figures are live from Supabase.
+export default function Overview() {
+  const user = useAdmin()
+  const firstName = user.name.split(" ")[0]
+  const isSuper = user.role === "super_admin"
+  // Only load and show what this admin can open
+  const has = {
+    checkIn: can(user, "check-in"),
+    transport: can(user, "transport"),
+    events: can(user, "events"),
+    reviews: can(user, "testimonies"),
+    messages: can(user, "messages"),
+  }
+  const none = Promise.resolve({ data: [], error: null })
+
+  const { data, loading } = useLoad(async () => {
+    const today = todayLagos()
+    const nowIso = new Date().toISOString()
+    const [sessions, trips, subs, events, msgs, log] = await Promise.all([
+      has.checkIn ? db().from("checkin_sessions").select("id, service_key, is_open, created_at, services(name, time_label), checkins(count)").eq("service_date", today) : none,
+      has.transport ? db().from("trip_availability").select("*").gte("departs_at", nowIso).order("departs_at").limit(1) : none,
+      has.reviews ? db().from("submissions").select("type").eq("status", "pending") : none,
+      has.events ? db().from("events").select("title, starts_at").eq("status", "published").gte("starts_at", nowIso).order("starts_at") : none,
+      has.messages ? db().from("messages").select("name, subject").eq("is_read", false).eq("archived", false).order("created_at", { ascending: false }) : none,
+      isSuper
+        ? db().from("activity_log").select("action, created_at, actor:profiles(full_name, id)").order("created_at", { ascending: false }).limit(5)
+        : Promise.resolve({ data: [], error: null }),
+    ])
+    return {
+      sessions: must(sessions) as unknown as { service_key: string; is_open: boolean; services: { name: string; time_label: string } | null; checkins: { count: number }[] }[],
+      trip: (must(trips) as { id: string; direction: keyof typeof directionLabel; departs_at: string; seats: number; seats_left: number }[])[0] ?? null,
+      subs: must(subs) as { type: "testimony" | "prayer" }[],
+      events: must(events) as { title: string; starts_at: string }[],
+      msgs: must(msgs) as { name: string; subject: string }[],
+      log: (must(log) ?? []) as unknown as { action: string; created_at: string; actor: { full_name: string; id: string } | null }[],
+      today: new Date(`${today}T12:00:00+01:00`).getDay(),
+    }
+  }, [isSuper, user.modules.join(",")])
+
+  const checkins = data?.sessions.reduce((n, s) => n + (s.checkins[0]?.count ?? 0), 0) ?? 0
+  const openSession = data?.sessions.find((s) => s.is_open) ?? data?.sessions[0]
+  const testimonies = data?.subs.filter((s) => s.type === "testimony").length ?? 0
+  const prayers = (data?.subs.length ?? 0) - testimonies
+  const trip = data?.trip
+  const booked = trip ? trip.seats - trip.seats_left : 0
+
+  const attention: AttentionItem[] = []
+  if (data) {
+    const svc = serviceForDay[data.today]
+    if (has.checkIn && svc && !data.sessions.some((s) => s.service_key === svc.key))
+      attention.push({ icon: QrCode, title: `${svc.name} check-in code not set`, detail: svc.time, action: "Set code", href: "/admin/check-in", primary: true })
+    if (data.subs.length)
+      attention.push({ icon: MessageCircle, title: `${data.subs.length} submission${data.subs.length > 1 ? "s" : ""} waiting for review`, detail: `${testimonies} testimonies · ${prayers} prayer points`, action: "Review", href: "/admin/testimonies" })
+    if (trip && booked / trip.seats >= 0.5)
+      attention.push({ icon: Bus, title: `Next trip is ${Math.round((booked / trip.seats) * 100)}% full`, detail: `${directionLabel[trip.direction]} · ${trip.seats_left} seats left`, action: "Bookings", href: `/admin/transport/${trip.id}` })
+    if (data.msgs.length)
+      attention.push({ icon: Mail, title: `${data.msgs.length} unread message${data.msgs.length > 1 ? "s" : ""}`, detail: `Latest: ${data.msgs[0].subject}`, action: "Open inbox", href: "/admin/messages" })
+  }
+
+  return (
+    <div className="flex flex-col gap-8">
+      <AdminHeader
+        pill="Overview"
+        title={`${greeting()}, ${firstName}`}
+        subtitle="Here is what needs attention across the fellowship today."
+        action={
+          has.checkIn ? (
+            <Link href="/admin/check-in" className={adminButton.primary()}>
+              <QrCode className="size-[18px]" /> Open check-in
+            </Link>
+          ) : has.transport ? (
+            <Link href="/admin/transport" className={adminButton.primary()}>
+              <Bus className="size-[18px]" /> Open transport
+            </Link>
+          ) : undefined
+        }
+      />
+
+      {(has.checkIn || has.transport || has.reviews || has.events) && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {has.checkIn && <StatCard label="Check-ins today" value={loading ? "—" : checkins} note={openSession?.services ? `${openSession.services.name} · ${openSession.services.time_label}` : "No service today yet"} tone={checkins ? "green" : "grey"} />}
+          {has.transport && <StatCard label="Seats booked" value={trip ? `${booked} / ${trip.seats}` : "—"} note={trip ? `${directionLabel[trip.direction]} · next trip` : "No upcoming trips"} />}
+          {has.reviews && <StatCard label="Pending reviews" value={loading ? "—" : data?.subs.length ?? 0} note={`${testimonies} testimonies · ${prayers} prayer points`} tone={data?.subs.length ? "red" : "grey"} />}
+          {has.events && <StatCard label="Upcoming events" value={loading ? "—" : data?.events.length ?? 0} note={data?.events[0] ? `Next: ${data.events[0].title}` : "Nothing scheduled"} />}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+        <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+          <h2 className={cardTitle}>Needs attention</h2>
+          <ul className="flex flex-col gap-3">
+            {attention.map((item) => {
+              const Icon = item.icon
+              return (
+                <li key={item.title} className="flex flex-wrap items-center gap-4 rounded-[16px] bg-[#f2f2f2] p-4 sm:flex-nowrap">
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#00a8e8]/12 text-[#00a8e8]">
+                    <Icon className="size-5" strokeWidth={1.75} />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="text-[15px] font-medium text-[#1c1c1c]">{item.title}</span>
+                    <span className="truncate text-[13px] text-[#8a8d93]">{item.detail}</span>
+                  </span>
+                  <Link href={item.href} className={`${item.primary ? adminButton.primary("sm") : adminButton.outline("sm")} max-sm:w-full`}>
+                    {item.action}
+                  </Link>
+                </li>
+              )
+            })}
+            {!loading && attention.length === 0 && (
+              <li className="rounded-[16px] bg-[#f2f2f2] p-6 text-center text-[15px] text-[#8a8d93]">All clear — nothing needs attention right now.</li>
+            )}
+            {loading && <li className="h-20 animate-pulse rounded-[16px] bg-[#f2f2f2]" />}
+          </ul>
+        </section>
+
+        {isSuper ? (
+          <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+            <h2 className={cardTitle}>Recent activity</h2>
+            <ul className="flex flex-col gap-4">
+              {data?.log.map((a, i) => {
+                const name = a.actor?.full_name || "Someone"
+                const isMe = a.actor?.id === user.id
+                return (
+                  <li key={i} className="flex items-start gap-3">
+                    <Avatar name={name} tone={isMe ? "yellow" : "blue"} />
+                    <span className="flex min-w-0 flex-col gap-0.5 pt-0.5">
+                      <span className="text-[15px] leading-snug text-[#1c1c1c]">
+                        {isMe ? "You" : name} {a.action.charAt(0).toLowerCase() + a.action.slice(1)}
+                      </span>
+                      <span className="text-[13px] text-[#8a8d93]">{timeAgo(a.created_at)}</span>
+                    </span>
+                  </li>
+                )
+              })}
+              {data && data.log.length === 0 && <li className="text-[15px] text-[#8a8d93]">No activity yet.</li>}
+            </ul>
+            <Link href="/admin/activity" className="text-sm font-semibold text-[#00a8e8] hover:underline">View activity log</Link>
+          </section>
+        ) : (
+          <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+            <h2 className={cardTitle}>Your access</h2>
+            <div className="flex flex-col gap-3">
+              <p className={adminCaps}>You can manage</p>
+              <ul className="flex flex-col gap-2.5">
+                {modules.filter((m) => can(user, m.key)).map((m) => (
+                  <li key={m.key} className="flex items-center gap-3 text-[15px] text-[#1c1c1c]">
+                    <CircleCheck className="size-[18px] shrink-0 text-[#5c8e13]" strokeWidth={1.75} /> {m.label}
+                  </li>
+                ))}
+                {!modules.some((m) => can(user, m.key)) && <li className="text-[15px] text-[#8a8d93]">No pages yet. Ask a Super Admin to give you access.</li>}
+              </ul>
+            </div>
+            <div className="flex flex-col gap-3">
+              <p className={adminCaps}>Not in your access</p>
+              <ul className="flex flex-col gap-2.5">
+                {[...modules.filter((m) => !can(user, m.key)).map((m) => m.label), ...Object.values(superOnly)].map((m) => (
+                  <li key={m} className="flex items-center gap-3 text-[15px] text-[#8a8d93]">
+                    <Lock className="size-[18px] shrink-0" strokeWidth={1.75} /> {m}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  )
+}
+
+##### app/admin/(dashboard)/layout.tsx
+import type { Metadata } from "next"
+import type { ReactNode } from "react"
+import AdminShell from "@/components/admin/admin-shell"
+
+export const metadata: Metadata = { title: "Admin · RCF UNILORIN PS", robots: { index: false } }
+
+export default function AdminLayout({ children }: { children: ReactNode }) {
+  return <AdminShell>{children}</AdminShell>
+}
+
+##### app/admin/(dashboard)/page.tsx
+import Overview from "@/components/admin/overview"
+
+export default function AdminDashboardPage() {
+  return <Overview />
+}
+
+##### app/admin/(dashboard)/check-in/page.tsx
+"use client"
+
+import { useEffect, useState, type FormEvent } from "react"
+import { Download, EyeOff, Eye, Plus, RefreshCw, RotateCcw, Search, Users } from "lucide-react"
+import { useAdmin } from "@/components/admin/admin-shell"
+import CheckInQr from "@/components/admin/checkin-qr"
+import ModuleGate from "@/components/admin/module-gate"
+import { AdminHeader, Avatar, Switch, Tag, TableScroll, adminButton, adminCard, adminInput, cardTitle, th } from "@/components/admin/ui"
+import { db, fmtDayYear, fmtTime, logActivity, must, todayLagos, useLoad } from "@/lib/admin/data"
+import { downloadCsv } from "@/lib/admin/csv"
+
+type Service = { key: string; name: string; time_label: string; active: boolean; sort: number }
+type Session = { id: string; service_key: string; service_date: string; code: string; is_open: boolean; checkins: { count: number }[] }
+
+const daysAgo = (iso: string, n: number) => {
+  const d = new Date(`${iso}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - n)
+  return d.toISOString().slice(0, 10)
+}
+
+// Figma "Check-In Control": set today's code per service, open/close check-in, live count, history.
+export default function AdminCheckInPage() {
+  const user = useAdmin()
+  const today = todayLagos()
+  const [service, setService] = useState("sunday")
+  const [code, setCode] = useState("")
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle")
+  // Which service's names are shown (defaults to today's)
+  const [viewing, setViewing] = useState<string | null>(null)
+  const [who, setWho] = useState("")
+  const [addingProgram, setAddingProgram] = useState(false)
+  const [error, setError] = useState("")
+
+  const { data, reload } = useLoad(async () => {
+    const [services, sessions] = await Promise.all([
+      db().from("services").select("key, name, time_label, active, sort").order("sort"),
+      db().from("checkin_sessions").select("id, service_key, service_date, code, is_open, checkins(count)").order("service_date", { ascending: false }).limit(30),
+    ])
+    return { services: must(services) as Service[], sessions: must(sessions) as Session[] }
+  })
+
+  const current = data?.services.find((s) => s.key === service)
+  const todays = data?.sessions.find((s) => s.service_key === service && s.service_date === today) ?? null
+  const lastWeek = data?.sessions.find((s) => s.service_key === service && s.service_date === daysAgo(today, 7)) ?? null
+
+  // Live count + last check-in time for today's session, refreshed every 20 seconds
+  const live = useLoad(async () => {
+    if (!todays) return { count: 0, last: null as string | null }
+    const res = await db().from("checkins").select("created_at", { count: "exact" }).eq("session_id", todays.id).order("created_at", { ascending: false }).limit(1)
+    return { count: res.count ?? 0, last: (res.data?.[0]?.created_at as string | undefined) ?? null }
+  }, [todays?.id])
+  const reloadLive = live.reload
+  useEffect(() => {
+    if (!todays) return
+    const t = setInterval(reloadLive, 20000)
+    return () => clearInterval(t)
+  }, [todays, reloadLive])
+
+  // Show the saved code when switching service
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCode(todays?.code ?? "")
+    setStatus("idle")
+  }, [todays?.code, service])
+
+  const digits = code.padEnd(3, " ").slice(0, 3).split("")
+  const lastCount = lastWeek?.checkins[0]?.count ?? 0
+  const percent = lastCount ? Math.round(((live.data?.count ?? 0) / lastCount) * 100) : 0
+
+  function setDigit(i: number, value: string) {
+    const d = value.replace(/[^0-9a-z]/gi, "").slice(-1).toUpperCase()
+    setCode(digits.map((c, j) => (j === i ? d || " " : c)).join("").replace(/\s+$/, ""))
+    setStatus("idle")
+    if (d) (document.getElementById(`code-${i + 1}`) as HTMLInputElement | null)?.focus()
+  }
+
+  async function save() {
+    // Each program running today needs its own code, so a code always points to one program
+    const clash = data?.sessions.find((s) => s.service_date === today && s.service_key !== service && s.code === code)
+    if (clash) {
+      setError(`${nameOf(clash.service_key)?.name ?? clash.service_key} already uses ${code} today. Pick another code.`)
+      return
+    }
+    setError("")
+    setStatus("saving")
+    const res = await db()
+      .from("checkin_sessions")
+      .upsert({ service_key: service, service_date: today, code, is_open: todays?.is_open ?? true, created_by: user.id }, { onConflict: "service_key,service_date" })
+    if (res.error) return setStatus("error")
+    await logActivity(`Set the ${current?.name ?? service} check-in code`, "check-in")
+    setStatus("saved")
+    reload()
+  }
+
+  // Start the day again for this program: removes today's code and everyone checked in to it
+  async function resetToday() {
+    if (!todays) return
+    const count = live.data?.count ?? 0
+    const what = current?.name ?? service
+    if (!window.confirm(`Reset today's ${what} check-in?\n\nThis removes the code${count ? ` and the ${count} check-in${count > 1 ? "s" : ""} so far` : ""}. You can then set a new code. This can't be undone.`)) return
+    setError("")
+    const res = await db().from("checkin_sessions").delete().eq("id", todays.id)
+    if (res.error) return setError(res.error.message)
+    await logActivity(`Reset today's ${what} check-in${count ? ` (${count} check-ins removed)` : ""}`, "check-in")
+    setViewing(null)
+    setCode("")
+    reload()
+  }
+
+  async function hideProgram() {
+    if (!current || !window.confirm(`Hide “${current.name}”? Its attendance history stays. You can add it back later.`)) return
+    setError("")
+    const res = await db().from("services").update({ active: false }).eq("key", current.key)
+    if (res.error) return setError(res.error.message)
+    await logActivity(`Hid the program “${current.name}”`, "check-in")
+    setService(data?.services.find((s) => s.active && s.key !== current.key)?.key ?? "sunday")
+    reload()
+  }
+
+  async function toggleOpen(open: boolean) {
+    if (!todays) return
+    must(await db().from("checkin_sessions").update({ is_open: open }).eq("id", todays.id))
+    await logActivity(`${open ? "Opened" : "Closed"} ${current?.name ?? service} check-in`, "check-in")
+    reload()
+  }
+
+  const nameOf = (key: string) => data?.services.find((s) => s.key === key)
+
+  // Names of everyone who checked in to the chosen service (refreshes with the live count)
+  const shownSession = data?.sessions.find((s) => s.id === (viewing ?? todays?.id)) ?? null
+  const people = useLoad(async () => {
+    if (!shownSession) return []
+    const res = await db().from("checkins").select("id, member_name, member_email, created_at").eq("session_id", shownSession.id).order("created_at")
+    return must(res) as { id: number; member_name: string | null; member_email: string | null; created_at: string }[]
+  }, [shownSession?.id, live.data?.count])
+  const q = who.trim().toLowerCase()
+  const shownPeople = (people.data ?? []).filter((p) => !q || `${p.member_name} ${p.member_email}`.toLowerCase().includes(q))
+  const sessionLabel = shownSession ? `${nameOf(shownSession.service_key)?.name ?? shownSession.service_key} · ${fmtDayYear(`${shownSession.service_date}T12:00:00Z`)}` : ""
+
+  return (
+    <ModuleGate permission="check-in" moduleName="Check-In">
+      <div className="flex flex-col gap-8">
+        <AdminHeader
+          pill="Check-in"
+          title="Check-In Control"
+          subtitle="Set the code you will announce in service, or show the QR code. Each phone can check in once per service."
+          action={
+            <a href="/check-in" target="_blank" rel="noreferrer" className={adminButton.outline()}>
+              <Eye className="size-[18px]" /> Preview check-in page
+            </a>
+          }
+        />
+
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+          <section className={`${adminCard} flex flex-col gap-6 p-5 sm:p-7`}>
+            <h2 className={cardTitle}>Today&apos;s service code</h2>
+            {/* Services and other programs; wraps onto more lines as programs are added */}
+            <div role="tablist" aria-label="Service or program" className="flex flex-wrap gap-2">
+              {(data?.services ?? []).filter((s) => s.active || s.key === service).map((s) => {
+                const active = s.key === service
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => { setService(s.key); setViewing(null); setError("") }}
+                    className={`h-10 cursor-pointer rounded-full px-4 text-[14px] font-medium transition-colors ${active ? "bg-[#00a8e8] text-white" : "bg-[#e8e8e9] text-[#00a8e8] hover:bg-[#00a8e8]/15"}`}
+                  >
+                    {s.name}
+                  </button>
+                )
+              })}
+              <button type="button" onClick={() => setAddingProgram((v) => !v)} className="flex h-10 cursor-pointer items-center gap-1.5 rounded-full border-[1.5px] border-dashed border-[#00a8e8] px-4 text-[14px] font-medium text-[#00a8e8] hover:bg-[#00a8e8]/10">
+                <Plus className="size-4" /> Add program
+              </button>
+            </div>
+            {addingProgram && (
+              <AddProgram
+                next={(data?.services.reduce((n, s) => Math.max(n, s.sort), 0) ?? 0) + 1}
+                taken={(data?.services ?? []).map((s) => s.key)}
+                userId={user.id}
+                onDone={(key) => { setAddingProgram(false); if (key) { setService(key); reload() } }}
+              />
+            )}
+
+            <div className="flex gap-3">
+              {digits.map((d, i) => (
+                <input
+                  key={i}
+                  id={`code-${i}`}
+                  aria-label={`Code character ${i + 1}`}
+                  autoCapitalize="characters"
+                  value={d.trim()}
+                  onChange={(e) => setDigit(i, e.target.value)}
+                  onFocus={(e) => e.target.select()}
+                  className="h-[92px] w-[76px] rounded-[16px] border-[1.5px] border-[#00a8e8] bg-[#e8e8e9] text-center font-serif text-[46px] text-[#1c1c1c] outline-none transition-shadow focus:ring-4 focus:ring-[#00a8e8]/20 sm:h-[104px] sm:w-[88px] sm:text-[52px]"
+                />
+              ))}
+            </div>
+
+            <p className="text-sm leading-[1.55] text-[#8a8d93]">
+              {current ? `${current.name}${current.time_label ? ` · ${current.time_label}` : ""}. ` : ""}Announce this code from the pulpit or show it on screen.
+              {todays ? " Saving a new code keeps everyone already checked in." : ""}
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" onClick={() => { setCode(String(Math.floor(100 + Math.random() * 900))); setStatus("idle") }} className={adminButton.outline()}>
+                <RefreshCw className="size-4" /> Generate new code
+              </button>
+              <button type="button" onClick={save} disabled={code.length !== 3 || status === "saving"} className={adminButton.primary()}>
+                {status === "saving" ? "Saving…" : status === "saved" ? "Saved" : "Save code"}
+              </button>
+              {status === "error" && <span className="text-sm text-[#d32f2f]">Couldn&apos;t save. Try again.</span>}
+            </div>
+            {error && <p role="alert" className="text-sm text-[#d32f2f]">{error}</p>}
+
+            <div className="flex items-center gap-4 rounded-[16px] bg-[#f2f2f2] p-4">
+              <Switch checked={todays?.is_open ?? false} onChange={toggleOpen} label="Check-in open" />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[15px] font-semibold text-[#1c1c1c]">
+                  {!todays ? "No code saved for today" : todays.is_open ? "Check-in is open" : "Check-in is closed"}
+                </span>
+                <span className="text-[13px] text-[#8a8d93]">
+                  {!todays ? "Save a code to open check-in." : todays.is_open ? "Turn off to stop new check-ins. The code stays saved." : "Turn on to let members check in with the code."}
+                </span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2 border-t border-[#e0e0e1] pt-5">
+              <button type="button" disabled={!todays} onClick={resetToday} className={adminButton.danger("sm")}>
+                <RotateCcw className="size-4" /> Reset today&apos;s check-in
+              </button>
+              {current && !["sunday", "tuesday", "thursday"].includes(current.key) && (
+                <button type="button" onClick={hideProgram} className={adminButton.neutral("sm")}>
+                  <EyeOff className="size-4" /> Hide this program
+                </button>
+              )}
+            </div>
+          </section>
+
+          <div className="flex flex-col gap-5">
+          <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+            <h2 className={cardTitle}>Live attendance</h2>
+            <p className="font-serif text-[72px] leading-none font-semibold tracking-[-0.03em] text-[#1c1c1c] sm:text-[88px]">{live.data?.count ?? 0}</p>
+            <p className="text-[15px] text-[#8a8d93]">people checked in so far</p>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#e8e8e9]">
+              <div className="h-full rounded-full bg-[#00a8e8] transition-[width] duration-700" style={{ width: `${Math.min(percent, 100)}%` }} />
+            </div>
+            <p className="text-[13px] text-[#8a8d93]">
+              {lastCount ? `${percent}% of last week (${lastCount}).` : "No count from last week to compare."}
+              {live.data?.last ? ` Last check-in ${fmtTime(live.data.last)}.` : ""}
+            </p>
+          </section>
+
+          {todays ? (
+            <CheckInQr code={todays.code} serviceName={current?.name ?? service} dateLabel={fmtDayYear(`${today}T12:00:00Z`)} open={todays.is_open} />
+          ) : (
+            <section className={`${adminCard} p-5 text-[14px] leading-[1.55] text-[#8a8d93] sm:p-7`}>Save today&apos;s code to get a QR code members can scan.</section>
+          )}
+          </div>
+        </div>
+
+        {shownSession && (
+          <section id="who-checked-in" className={`${adminCard} flex scroll-mt-24 flex-col gap-5 p-5 sm:p-7`}>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex min-w-0 flex-col gap-1">
+                <h2 className={cardTitle}>Who checked in</h2>
+                <p className="text-[13px] text-[#8a8d93]">{sessionLabel} · {people.data?.length ?? 0} people</p>
+              </div>
+              <div className="flex w-full flex-wrap gap-3 sm:w-auto">
+                <label className="relative min-w-0 flex-1 sm:w-[240px] sm:flex-none">
+                  <Search className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-[#8a8d93]" />
+                  <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="Search names" aria-label="Search names" className={`${adminInput} pl-11`} />
+                </label>
+                <button
+                  type="button"
+                  disabled={!people.data?.length}
+                  onClick={() =>
+                    downloadCsv(`attendance-${shownSession.service_key}-${shownSession.service_date}.csv`, [
+                      ["Name", "Email", "Checked in at"],
+                      ...(people.data ?? []).map((p) => [p.member_name ?? "", p.member_email ?? "", fmtTime(p.created_at)]),
+                    ])
+                  }
+                  className={adminButton.neutral()}
+                >
+                  <Download className="size-4" /> Export names
+                </button>
+              </div>
+            </div>
+            <ul className="grid grid-cols-1 gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
+              {shownPeople.map((p) => (
+                <li key={p.id} className="flex min-w-0 items-center gap-3 border-b border-[#e0e0e1] py-3">
+                  <Avatar name={p.member_name || "Guest"} tone={p.member_name ? "blue" : "grey"} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate text-[15px] text-[#1c1c1c]">{p.member_name || "Checked in before names were collected"}</span>
+                    <span className="truncate text-[13px] text-[#8a8d93]">{p.member_email ?? ""}</span>
+                  </span>
+                  <span className="shrink-0 text-[13px] text-[#8a8d93]">{fmtTime(p.created_at)}</span>
+                </li>
+              ))}
+              {people.data && shownPeople.length === 0 && (
+                <li className="col-span-full py-8 text-center text-[15px] text-[#8a8d93]">{q ? `No one matches “${who}”.` : "No one has checked in yet."}</li>
+              )}
+            </ul>
+          </section>
+        )}
+
+        <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+          <div className="flex items-center justify-between gap-4">
+            <h2 className={cardTitle}>Attendance history</h2>
+            <button
+              type="button"
+              disabled={!data?.sessions.length}
+              onClick={() =>
+                downloadCsv("attendance-history.csv", [
+                  ["Service", "Date", "Code", "Check-ins", "Status"],
+                  ...(data?.sessions ?? []).map((s) => [nameOf(s.service_key)?.name ?? s.service_key, s.service_date, s.code, s.checkins[0]?.count ?? 0, s.is_open ? "Open" : "Closed"]),
+                ])
+              }
+              className={adminButton.neutral("sm")}
+            >
+              <Download className="size-4" /> Export CSV
+            </button>
+          </div>
+          <TableScroll minWidth={760}>
+            <div className={`grid grid-cols-[2fr_1.5fr_0.8fr_1fr_0.9fr_auto] gap-4 border-b border-[#e0e0e1] pb-3 ${th}`}>
+              <span>Service</span><span>Date</span><span>Code</span><span>Check-ins</span><span>Status</span><span className="w-[96px]" />
+            </div>
+            <ul>
+              {(data?.sessions ?? []).slice(0, 12).map((s) => (
+                <li key={s.id} className="grid grid-cols-[2fr_1.5fr_0.8fr_1fr_0.9fr_auto] items-center gap-4 border-b border-[#e0e0e1] py-4 text-[15px]">
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-[#1c1c1c]">{nameOf(s.service_key)?.name ?? s.service_key}</span>
+                    <span className="text-[13px] text-[#8a8d93]">{nameOf(s.service_key)?.time_label}</span>
+                  </span>
+                  <span className="text-[#242323]/85">{fmtDayYear(`${s.service_date}T12:00:00Z`)}</span>
+                  <span className="font-semibold text-[#1c1c1c]">{s.code}</span>
+                  <span className="text-[#242323]/85">{s.checkins[0]?.count ?? 0}</span>
+                  <Tag tone={s.is_open ? "green" : "grey"}>{s.is_open ? "Open" : "Closed"}</Tag>
+                  <span className="flex w-[96px] justify-end">
+                    <button
+                      type="button"
+                      aria-pressed={shownSession?.id === s.id}
+                      onClick={() => { setViewing(s.id); setWho(""); document.getElementById("who-checked-in")?.scrollIntoView({ behavior: "smooth", block: "start" }) }}
+                      className={shownSession?.id === s.id ? adminButton.primary("sm") : adminButton.neutral("sm")}
+                    >
+                      <Users className="size-4" /> Names
+                    </button>
+                  </span>
+
+##### app/admin/(dashboard)/transport/page.tsx
+"use client"
+
+import { useState } from "react"
+import Link from "next/link"
+import { Plus } from "lucide-react"
+import { useAdmin } from "@/components/admin/admin-shell"
+import NewTripModal, { type NewTrip } from "@/components/admin/new-trip-modal"
+import ModuleGate from "@/components/admin/module-gate"
+import { AdminHeader, Segmented, StatCard, Tag, TableScroll, adminButton, adminCard, cardTitle, th } from "@/components/admin/ui"
+import { db, fmtDay, fmtTime, logActivity, must, useLoad } from "@/lib/admin/data"
+import { directionLabel, joinLagos, splitLagos, tripStatus, tripStatusTag, type TripRow } from "@/lib/admin/transport"
+
+// Figma "Transport": stats, Trips (Upcoming / Past) with seat bars, Bookings + Edit per trip, "New trip".
+export default function AdminTransportPage() {
+  const user = useAdmin()
+  const [tab, setTab] = useState<"upcoming" | "past">("upcoming")
+  const [editing, setEditing] = useState<TripRow | null>(null)
+  const [creating, setCreating] = useState(false)
+
+  const { data, reload } = useLoad(async () => {
+    const [trips, noShows] = await Promise.all([
+      db().from("trip_availability").select("*").order("departs_at"),
+      db().from("bookings").select("status, trips!inner(departs_at)").gte("trips.departs_at", new Date(Date.now() - 8 * 864e5).toISOString()).lt("trips.departs_at", new Date().toISOString()),
+    ])
+    return { trips: must(trips) as TripRow[], lastWeek: must(noShows) as { status: string }[], now: Date.now() }
+  })
+
+  const now = data?.now ?? 0
+  const trips = data?.trips ?? []
+  const upcoming = trips.filter((t) => new Date(t.departs_at).getTime() >= now)
+  const past = trips.filter((t) => new Date(t.departs_at).getTime() < now).reverse()
+  const shown = tab === "upcoming" ? upcoming : past
+
+  // Next Sunday's trips (or the next trip day)
+  const nextDay = upcoming[0] ? fmtDay(upcoming[0].departs_at) : null
+  const nextDayTrips = upcoming.filter((t) => fmtDay(t.departs_at) === nextDay)
+  const booked = nextDayTrips.reduce((n, t) => n + t.seats - t.seats_left, 0)
+  const seats = nextDayTrips.reduce((n, t) => n + t.seats, 0)
+  const openTrips = upcoming.filter((t) => t.is_open)
+  const noShows = data?.lastWeek.filter((b) => b.status === "no_show").length ?? 0
+
+  async function save(t: NewTrip) {
+    const row = { direction: t.direction, departs_at: joinLagos(t.date, t.time), pickup: t.pickup, seats: t.seats, is_open: t.open }
+    if (editing) {
+      must(await db().from("trips").update(row).eq("id", editing.id))
+      await logActivity(`Edited a trip for ${fmtDay(row.departs_at)}`, "transport")
+    } else {
+      must(await db().from("trips").insert({ ...row, created_by: user.id }))
+      await logActivity(`Created a trip for ${fmtDay(row.departs_at)}`, "transport")
+    }
+    reload()
+  }
+
+  const cols = "grid-cols-[1.3fr_1.2fr_1fr_1.4fr_0.9fr_184px]"
+
+  return (
+    <ModuleGate permission="transport" moduleName="Transport">
+      <div className="flex flex-col gap-8">
+        <AdminHeader
+          pill="Transport"
+          title="Transport"
+          subtitle="One route, two directions. Create trips, watch seats fill, and manage who boards."
+          action={
+            <button type="button" onClick={() => setCreating(true)} className={adminButton.primary()}>
+              <Plus className="size-[18px]" /> New trip
+            </button>
+          }
+        />
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <StatCard label={nextDay ? `Seats booked · ${nextDay}` : "Seats booked"} value={seats ? `${booked} / ${seats}` : "—"} note={nextDayTrips.length > 1 ? "Across both directions" : nextDayTrips.length ? "One trip" : "No upcoming trips"} />
+          <StatCard label="Open trips" value={openTrips.length} note={`${nextDayTrips.filter((t) => t.is_open).length} on the next trip day · ${openTrips.length - nextDayTrips.filter((t) => t.is_open).length} later`} tone="green" />
+          <StatCard label="No-shows last week" value={noShows} note={`Out of ${data?.lastWeek.length ?? 0} booked`} tone={noShows ? "red" : "grey"} />
+        </div>
+
+        <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <h2 className={cardTitle}>Trips</h2>
+            <Segmented label="Trips" options={[{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }] as const} value={tab} onChange={setTab} />
+          </div>
+
+          <TableScroll minWidth={880}>
+            <div className={`grid ${cols} gap-4 border-b border-[#e0e0e1] pb-3 ${th}`}>
+              <span>Direction</span><span>Date &amp; time</span><span>Pickup</span><span>Seats</span><span>Status</span><span />
+            </div>
+            <ul>
+              {shown.map((t) => {
+                const taken = t.seats - t.seats_left
+                const status = tripStatus(t)
+                const pct = Math.min(100, Math.round((taken / t.seats) * 100))
+                return (
+                  <li key={t.id} className={`grid ${cols} items-center gap-4 border-b border-[#e0e0e1] py-4 text-[15px]`}>
+                    <span className="text-[#1c1c1c]">{directionLabel[t.direction]}</span>
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-[#1c1c1c]">{fmtDay(t.departs_at)}</span>
+                      <span className="text-[13px] text-[#8a8d93]">{fmtTime(t.departs_at)}</span>
+                    </span>
+                    <span className="truncate text-[#242323]/85">{t.pickup}</span>
+                    <span className="flex items-center gap-3">
+                      <span className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-[#e8e8e9]">
+                        <span className={`block h-full rounded-full ${status === "full" ? "bg-[#d32f2f]" : "bg-[#00a8e8]"}`} style={{ width: `${Math.max(pct, 4)}%` }} />
+                      </span>
+                      <span className="whitespace-nowrap text-[#1c1c1c]">{taken} / {t.seats}</span>
+                    </span>
+                    <Tag tone={tripStatusTag[status]}>{status}</Tag>
+                    <span className="flex justify-end gap-2">
+                      <Link href={`/admin/transport/${t.id}`} className={adminButton.outline("sm")}>Bookings</Link>
+                      <button type="button" onClick={() => setEditing(t)} className={adminButton.neutral("sm")}>Edit</button>
+                    </span>
+                  </li>
+                )
+              })}
+              {data && shown.length === 0 && <li className="py-10 text-center text-[15px] text-[#8a8d93]">{tab === "upcoming" ? "No upcoming trips. Create one with “New trip”." : "No past trips yet."}</li>}
+            </ul>
+          </TableScroll>
+        </section>
+      </div>
+
+      {creating && <NewTripModal key="new" open onClose={() => setCreating(false)} onCreate={save} />}
+      {editing && (
+        <NewTripModal
+          key={editing.id}
+          open
+          onClose={() => setEditing(null)}
+          onCreate={save}
+          initial={{ direction: editing.direction, ...splitLagos(editing.departs_at), pickup: editing.pickup, seats: editing.seats, open: editing.is_open }}
+        />
+      )}
+    </ModuleGate>
+  )
+}
+
+##### app/admin/(dashboard)/transport/[tripId]/page.tsx
+"use client"
+
+import { useMemo, useState, type FormEvent } from "react"
+import { useParams } from "next/navigation"
+import { Download, Search, UserMinus, UserPlus } from "lucide-react"
+import ModuleGate from "@/components/admin/module-gate"
+import { AdminHeader, Avatar, Notice, Segmented, StatCard, Tag, TableScroll, adminButton, adminCard, adminInput, cardTitle, th } from "@/components/admin/ui"
+import { db, fmtDay, fmtDayTime, fmtTime, logActivity, must, useLoad } from "@/lib/admin/data"
+import { downloadCsv } from "@/lib/admin/csv"
+import { directionLabel, type TripRow } from "@/lib/admin/transport"
+
+type Booking = { id: string; rider_name: string; phone: string; status: "booked" | "boarded" | "no_show" | "cancelled"; created_at: string; cancelled_at: string | null }
+
+const mask = (phone: string) => phone.replace(/\s+/g, "").replace(/^(\d{4})\d+(\d{4})$/, "$1 *** $2")
+const statusTag = { boarded: "green", booked: "blue", no_show: "red", cancelled: "grey" } as const
+const statusLabel = { boarded: "boarded", booked: "booked", no_show: "no-show", cancelled: "cancelled" } as const
+
+// Figma "Transport · Boarding list": tick riders as they board, mark no-shows, export, close the trip.
+// Cancelling a booking frees the seat at once, so someone who is at the bus can take it ("Add rider").
+export default function BoardingListPage() {
+  const { tripId } = useParams<{ tripId: string }>()
+  const [query, setQuery] = useState("")
+  const [view, setView] = useState<"active" | "cancelled">("active")
+  const [adding, setAdding] = useState(false)
+  const [error, setError] = useState("")
+
+  const { data, reload, setData } = useLoad(async () => {
+    const [trip, bookings] = await Promise.all([
+      db().from("trip_availability").select("*").eq("id", tripId).maybeSingle(),
+      db().from("bookings").select("id, rider_name, phone, status, created_at, cancelled_at").eq("trip_id", tripId).order("created_at"),
+    ])
+    return { trip: must(trip) as TripRow | null, bookings: must(bookings) as Booking[] }
+  }, [tripId])
+
+  const trip = data?.trip
+  const all = useMemo(() => data?.bookings ?? [], [data])
+  const riders = all.filter((r) => r.status !== "cancelled")
+  const cancelled = all.filter((r) => r.status === "cancelled")
+  const waiting = riders.filter((r) => r.status === "booked")
+  const boarded = riders.filter((r) => r.status === "boarded").length
+  const seatsLeft = trip ? Math.max(trip.seats - riders.length, 0) : 0
+
+  const shown = useMemo(() => {
+    const list = view === "active" ? all.filter((r) => r.status !== "cancelled") : all.filter((r) => r.status === "cancelled")
+    const q = query.trim().toLowerCase()
+    const digits = q.replace(/\D/g, "")
+    return q ? list.filter((r) => r.rider_name.toLowerCase().includes(q) || (digits && r.phone.replace(/\D/g, "").includes(digits))) : list
+  }, [all, view, query])
+
+  async function setStatus(r: Booking, status: Booking["status"]) {
+    setError("")
+    if (r.status === "cancelled" && status !== "cancelled" && seatsLeft <= 0) return setError("The bus is full. Cancel someone else first.")
+    const change = { status, cancelled_at: status === "cancelled" ? new Date().toISOString() : null }
+    // Update on screen straight away, then save
+    setData((d) => (d ? { ...d, bookings: d.bookings.map((b) => (b.id === r.id ? { ...b, ...change } : b)) } : d))
+    const res = await db().from("bookings").update(change).eq("id", r.id)
+    if (res.error) {
+      setError(res.error.message)
+      return reload()
+    }
+    if (status === "cancelled") await logActivity(`Cancelled ${r.rider_name}'s seat on the ${trip ? fmtDay(trip.departs_at) : ""} trip`, "transport")
+    if (r.status === "cancelled") await logActivity(`Restored ${r.rider_name}'s seat`, "transport")
+    reload()
+  }
+
+  // Everyone booked who hasn't boarded yet loses their seat, so people at the bus can get on
+  async function releaseWaiting() {
+    if (!waiting.length || !window.confirm(`Cancel the ${waiting.length} booking${waiting.length > 1 ? "s" : ""} not boarded yet? Their seats open up for people who are here.`)) return
+    setError("")
+    const res = await db().from("bookings").update({ status: "cancelled", cancelled_at: new Date().toISOString() }).in("id", waiting.map((r) => r.id))
+    if (res.error) return setError(res.error.message)
+    await logActivity(`Released ${waiting.length} unclaimed seat${waiting.length > 1 ? "s" : ""} on the ${trip ? fmtDay(trip.departs_at) : ""} trip`, "transport")
+    reload()
+  }
+
+  async function toggleTrip() {
+    if (!trip) return
+    must(await db().from("trips").update({ is_open: !trip.is_open }).eq("id", trip.id))
+    await logActivity(`${trip.is_open ? "Closed" : "Reopened"} the ${directionLabel[trip.direction]} trip for ${fmtDay(trip.departs_at)}`, "transport")
+    reload()
+  }
+
+  const cols = "grid-cols-[72px_2fr_1.4fr_1fr_190px]"
+
+  if (data && !trip) {
+    return <div className={`${adminCard} p-10 text-center text-[15px] text-[#8a8d93]`}>This trip doesn&apos;t exist any more.</div>
+  }
+
+  return (
+    <ModuleGate permission="transport" moduleName="Transport">
+      <div className="flex flex-col gap-8">
+        <AdminHeader
+          pill="Transport · Boarding list"
+          title={trip ? `${directionLabel[trip.direction]} · ${fmtDay(trip.departs_at)}` : "Boarding list"}
+          subtitle={trip ? `Departs ${fmtTime(trip.departs_at)} from ${trip.pickup}. Tick riders as they board. Payment is collected on the bus.` : "Loading…"}
+          action={
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={!all.length}
+                onClick={() => downloadCsv(`boarding-list-${tripId}.csv`, [["Rider", "Phone", "Booked at", "Status"], ...all.map((r) => [r.rider_name, r.phone, fmtDayTime(r.created_at), statusLabel[r.status]])])}
+                className={adminButton.outline()}
+              >
+                <Download className="size-4" /> Export list
+              </button>
+              <button type="button" disabled={!trip} onClick={toggleTrip} className={adminButton.neutral()}>
+                {trip?.is_open === false ? "Reopen trip" : "Close trip"}
+              </button>
+            </div>
+          }
+        />
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Booked" value={riders.length} note={trip ? `of ${trip.seats} seats` : ""} />
+          <StatCard label="Boarded" value={boarded} note="so far" tone="green" />
+          <StatCard label="Not here yet" value={waiting.length} note={waiting.length ? "Booked, not boarded" : "Everyone booked is on"} tone={waiting.length ? "red" : "grey"} />
+          <StatCard label="Seats left" value={trip ? seatsLeft : "—"} note={trip?.is_open ? "Open for booking" : "Booking closed"} tone={seatsLeft ? "green" : "grey"} />
+        </div>
+
+        <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-4">
+              <h2 className={cardTitle}>Riders</h2>
+              <Segmented
+                label="Show"
+                size="sm"
+                options={[{ value: "active", label: `On the list · ${riders.length}` }, { value: "cancelled", label: `Cancelled · ${cancelled.length}` }] as const}
+                value={view}
+                onChange={setView}
+              />
+            </div>
+            <label className="relative w-full sm:w-[280px]">
+              <Search className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-[#8a8d93]" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name or phone" aria-label="Search riders" className={`${adminInput} pl-11`} />
+            </label>
+          </div>
+
+          {view === "active" && (
+            <div className="flex flex-wrap items-center gap-3 rounded-[16px] bg-[#f2f2f2] p-4">
+              <p className="min-w-0 flex-1 text-[14px] leading-[1.5] text-[#1c1c1c]">
+                {waiting.length
+                  ? `${waiting.length} booked rider${waiting.length > 1 ? "s haven't" : " hasn't"} boarded. Cancel late riders to give their seats to people who are here.`
+                  : seatsLeft
+                    ? `${seatsLeft} seat${seatsLeft > 1 ? "s" : ""} free. Add people who are at the bus.`
+                    : "The bus is full."}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {waiting.length > 0 && (
+                  <button type="button" onClick={releaseWaiting} className={adminButton.neutral("sm")}>
+                    <UserMinus className="size-4" /> Release {waiting.length} unclaimed
+                  </button>
+                )}
+                <button type="button" disabled={!seatsLeft} onClick={() => setAdding((v) => !v)} className={adminButton.primary("sm")}>
+                  <UserPlus className="size-4" /> Add rider
+                </button>
+              </div>
+            </div>
+          )}
+
+          {adding && view === "active" && trip && <AddRider tripId={trip.id} seatsLeft={seatsLeft} existing={all} onDone={() => { setAdding(false); reload() }} />}
+          {error && <p role="alert" className="text-sm text-[#d32f2f]">{error}</p>}
+
+          <TableScroll minWidth={780}>
+            <div className={`grid ${cols} gap-4 border-b border-[#e0e0e1] pb-3 ${th}`}>
+              <span>Boarded</span><span>Rider</span><span>{view === "active" ? "Booked at" : "Cancelled at"}</span><span>Status</span><span />
+            </div>
+            <ul>
+              {shown.map((r, i) => (
+                <li key={r.id} className={`grid ${cols} items-center gap-4 border-b border-[#e0e0e1] py-3.5 text-[15px] ${r.status === "cancelled" ? "opacity-70" : ""}`}>
+                  <input
+                    type="checkbox"
+                    aria-label={`${r.rider_name} boarded`}
+                    checked={r.status === "boarded"}
+                    disabled={r.status === "cancelled"}
+                    onChange={(e) => setStatus(r, e.target.checked ? "boarded" : "booked")}
+                    className="size-5 cursor-pointer accent-[#00a8e8] disabled:cursor-not-allowed"
+                  />
+                  <span className="flex min-w-0 items-center gap-3">
+                    <Avatar name={r.rider_name} tone={r.status === "cancelled" ? "grey" : i % 2 ? "grey" : "blue"} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="truncate text-[#1c1c1c]">{r.rider_name}</span>
+                      <a href={`tel:${r.phone.replace(/[^\d+]/g, "")}`} className="w-fit text-[13px] text-[#8a8d93] hover:text-[#00a8e8]" title="Call">{mask(r.phone)}</a>
+                    </span>
+                  </span>
+                  <span className="text-[#242323]/85">{fmtDayTime(r.status === "cancelled" && r.cancelled_at ? r.cancelled_at : r.created_at)}</span>
+                  <Tag tone={statusTag[r.status]}>{statusLabel[r.status]}</Tag>
+                  <span className="flex justify-end gap-2">
+                    {r.status === "cancelled" ? (
+                      <button type="button" disabled={!seatsLeft} onClick={() => setStatus(r, "booked")} className={adminButton.neutral("sm")}>Restore</button>
+                    ) : (
+                      <>
+                        {r.status !== "boarded" && (
+                          <button type="button" onClick={() => setStatus(r, r.status === "no_show" ? "booked" : "no_show")} className={adminButton.neutral("sm")}>
+                            {r.status === "no_show" ? "Undo" : "No-show"}
+                          </button>
+                        )}
+                        <button type="button" onClick={() => setStatus(r, "cancelled")} className={adminButton.danger("sm")}>Cancel</button>
+                      </>
+                    )}
+                  </span>
+                </li>
+              ))}
+              {data && shown.length === 0 && (
+                <li className="py-10 text-center text-[15px] text-[#8a8d93]">{query ? `No riders match “${query}”.` : view === "active" ? "No bookings yet." : "No cancelled bookings."}</li>
+              )}
+            </ul>
+          </TableScroll>
+
+          <Notice icon={<UserMinus className="size-4" />}>
+            Cancelled riders can book again from the website if seats are still open. Marking a no-show keeps the seat taken; cancel to free it.
+          </Notice>
+        </section>
+      </div>
+    </ModuleGate>
+  )
+}
+
+// Someone at the bus without a booking: name + phone, counted as boarded
+function AddRider({ tripId, seatsLeft, existing, onDone }: { tripId: string; seatsLeft: number; existing: Booking[]; onDone: () => void }) {
+  const [name, setName] = useState("")
+  const [phone, setPhone] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (seatsLeft <= 0) return setError("The bus is full.")
+    const clean = phone.replace(/\s+/g, "")
+    const match = existing.find((b) => b.phone.replace(/\s+/g, "") === clean)
+    if (match && match.status !== "cancelled") return setError(`${match.rider_name} is already on the list with that number.`)
+    setBusy(true)
+    setError("")
+    const res = match
+      ? await db().from("bookings").update({ status: "boarded", rider_name: name.trim(), cancelled_at: null }).eq("id", match.id)
+      : await db().from("bookings").insert({ trip_id: tripId, rider_name: name.trim(), phone: clean, status: "boarded" })
+    setBusy(false)
+    if (res.error) return setError(res.error.message)
+    await logActivity(`Added ${name.trim()} at the bus`, "transport")
+    onDone()
+  }
+
+  return (
+    <form onSubmit={submit} className="flex animate-fade-in flex-col gap-3 rounded-[16px] border-[1.5px] border-[#00a8e8] bg-[#00a8e8]/5 p-4 sm:flex-row sm:items-end">
+      <label className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="text-[13px] font-medium text-[#1c1c1c]">Name</span>
+        <input required autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} className={`${adminInput} bg-white`} />
+      </label>
+      <label className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="text-[13px] font-medium text-[#1c1c1c]">Phone</span>
+        <input required type="tel" inputMode="tel" pattern="[+0-9 ]{10,16}" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0803 000 0000" className={`${adminInput} bg-white`} />
+      </label>
+      <button type="submit" disabled={busy} className={adminButton.primary()}>{busy ? "Adding…" : "Add as boarded"}</button>
+      {error && <p role="alert" className="text-sm text-[#d32f2f] sm:basis-full">{error}</p>}
+    </form>
+  )
+}
+
+##### app/admin/(dashboard)/testimonies/page.tsx
+"use client"
+
+import { useState } from "react"
+import { Check, Eye, Lock, Mail, Pencil, Phone } from "lucide-react"
+import { useAdmin } from "@/components/admin/admin-shell"
+import ModuleGate from "@/components/admin/module-gate"
+import { AdminHeader, Avatar, Notice, Segmented, Tag, adminButton, adminCard, adminTextarea, cardTitle } from "@/components/admin/ui"
+import { db, logActivity, must, timeAgo, useLoad } from "@/lib/admin/data"
+
+type Submission = {
+  id: string
+  type: "testimony" | "prayer"
+  name: string | null
+  anonymous: boolean
+  message: string
+  contact: string | null
+  status: "pending" | "approved" | "rejected" | "prayed"
+  reviewed_at: string | null
+  created_at: string
+}
+
+const tones = ["blue", "yellow", "grey"] as const
+const shownName = (s: Submission) => (s.anonymous || !s.name?.trim() ? "Anonymous" : s.name.trim())
+const short = (text: string, n = 40) => `“${text.split(/[.!?]/)[0].slice(0, n).trim()}…”`
+const contactHref = (c: string) => (c.includes("@") ? `mailto:${c}` : `tel:${c.replace(/[^\d+]/g, "")}`)
+
+// Figma "Review submissions": Testimonies tab (approve / edit / reject, recently published) and
+// Prayer requests tab (contact / mark as prayed for, prayed-for list). Prayer requests are never published.
+export default function AdminTestimoniesPage() {
+  const user = useAdmin()
+  const [tab, setTab] = useState<"testimonies" | "prayer">("testimonies")
+  const [editing, setEditing] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [error, setError] = useState("")
+
+  const { data, reload, setData } = useLoad(async () => {
+    const [pending, done] = await Promise.all([
+      db().from("submissions").select("*").eq("status", "pending").order("created_at"),
+      db().from("submissions").select("*").in("status", ["approved", "prayed"]).order("reviewed_at", { ascending: false }).limit(12),
+    ])
+    return { pending: must(pending) as Submission[], done: must(done) as Submission[] }
+  })
+
+  const testimonies = data?.pending.filter((s) => s.type === "testimony") ?? []
+  const prayers = data?.pending.filter((s) => s.type === "prayer") ?? []
+  const side = (data?.done ?? []).filter((s) => (tab === "testimonies" ? s.status === "approved" : s.status === "prayed")).slice(0, 5)
+
+  async function review(s: Submission, status: Submission["status"]) {
+    setError("")
+    const message = drafts[s.id]?.trim()
+    // Take it off the list straight away
+    setData((d) => (d ? { ...d, pending: d.pending.filter((x) => x.id !== s.id) } : d))
+    const res = await db()
+      .from("submissions")
+      .update({ status, reviewed_by: user.id, reviewed_at: new Date().toISOString(), ...(message && message !== s.message ? { message } : {}) })
+      .eq("id", s.id)
+    if (res.error) {
+      setError(res.error.message)
+      return reload()
+    }
+    const who = shownName(s)
+    await logActivity(
+      status === "approved" ? `Approved a testimony from ${who}` : status === "rejected" ? `Rejected a testimony from ${who}` : `Marked a prayer request from ${who} as prayed for`,
+      "testimonies",
+    )
+    setEditing(null)
+    reload()
+  }
+
+  return (
+    <ModuleGate permission="testimonies" moduleName="Testimonies & Prayer">
+      <div className="flex flex-col gap-8">
+        <AdminHeader
+          pill="Testimonies and prayer"
+          title="Review submissions"
+          subtitle={
+            tab === "testimonies"
+              ? "Approved testimonies appear on the home page. Nothing is published automatically."
+              : "Prayer requests are private. They are never published on the website."
+          }
+          action={
+            <a href="/#testimonies" target="_blank" rel="noreferrer" className={adminButton.outline()}>
+              <Eye className="size-[18px]" /> View on the site
+            </a>
+          }
+        />
+
+        <Segmented
+          label="Submission type"
+          options={[
+            { value: "testimonies", label: `Testimonies · ${testimonies.length}` },
+            { value: "prayer", label: `Prayer requests · ${prayers.length}` },
+          ] as const}
+          value={tab}
+          onChange={setTab}
+        />
+
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
+
+          {/* Queue */}
+          <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
+            <h2 className={cardTitle}>{tab === "testimonies" ? "Waiting for review" : "Prayer requests"}</h2>
+            {error && <p role="alert" className="text-sm text-[#d32f2f]">{error}</p>}
+
+            {tab === "testimonies" ? (
+              <ul className="flex flex-col gap-3">
+                {testimonies.map((t, i) => (
+                  <li key={t.id} className="flex flex-col gap-4 rounded-[18px] bg-[#f2f2f2] p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Avatar name={t.name || "Anonymous"} tone={t.anonymous || !t.name ? "grey" : tones[i % 2]} />
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="truncate text-[15px] font-medium text-[#1c1c1c]">{t.name?.trim() || "No name given"}</span>
+                          <span className="text-[13px] text-[#8a8d93]">{timeAgo(t.created_at)}</span>
+                        </span>
+                      </span>
+                      <Tag tone="blue">Testimony</Tag>
+                    </div>
+                    {editing === t.id ? (
+                      <textarea
+                        autoFocus
+                        rows={4}
+                        maxLength={600}
+                        value={drafts[t.id] ?? t.message}
+                        onChange={(e) => setDrafts((d) => ({ ...d, [t.id]: e.target.value }))}
+                        className={`${adminTextarea} bg-white`}
+                      />
+                    ) : (
+                      <p className="text-[15px] leading-[1.6] whitespace-pre-line text-[#1c1c1c]">{drafts[t.id] ?? t.message}</p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-[13px] text-[#8a8d93]">Will show as: {shownName(t)}</span>
+                      <span className="flex flex-wrap gap-2">
+                        <button type="button" onClick={() => review(t, "rejected")} className={adminButton.neutral("sm")}>Reject</button>
+                        <button type="button" onClick={() => setEditing(editing === t.id ? null : t.id)} className={adminButton.outline("sm")}>
+                          <Pencil className="size-3.5" /> {editing === t.id ? "Done" : "Edit"}
+                        </button>
+                        <button type="button" onClick={() => review(t, "approved")} className={adminButton.primary("sm")}>
+                          <Check className="size-4" /> Approve
+                        </button>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+                {data && testimonies.length === 0 && <li className="py-10 text-center text-[15px] text-[#8a8d93]">All caught up — nothing waiting for review.</li>}
+                {!data && <li className="py-10 text-center text-[15px] text-[#8a8d93]">Loading…</li>}
+              </ul>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {prayers.map((p, i) => (
+                  <li key={p.id} className="flex flex-col gap-4 rounded-[18px] bg-[#f2f2f2] p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Avatar name={shownName(p)} tone={shownName(p) === "Anonymous" ? "grey" : tones[i % 2]} />
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="truncate text-[15px] font-medium text-[#1c1c1c]">{shownName(p)}</span>
+                          <span className="text-[13px] text-[#8a8d93]">{timeAgo(p.created_at)}</span>
+                        </span>
+                      </span>
+                      <Tag tone="yellow">Prayer request</Tag>
+                    </div>
+                    <p className="text-[15px] leading-[1.6] whitespace-pre-line text-[#1c1c1c]">{p.message}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="min-w-0 truncate text-[13px] text-[#8a8d93]">{p.contact ? `Contact: ${p.contact}` : "No contact left"}</span>
+                      <span className="flex flex-wrap gap-2">
+                        {p.contact ? (
+                          <a href={contactHref(p.contact)} className={adminButton.neutral("sm")}>
+                            {p.contact.includes("@") ? <Mail className="size-4" /> : <Phone className="size-4" />} Contact
+                          </a>
+                        ) : (
+                          <button type="button" disabled className={adminButton.neutral("sm")}><Mail className="size-4" /> Contact</button>
+                        )}
+                        <button type="button" onClick={() => review(p, "prayed")} className={adminButton.primary("sm")}>
+                          <Check className="size-4" /> Mark as prayed for
+                        </button>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+                {data && prayers.length === 0 && <li className="py-10 text-center text-[15px] text-[#8a8d93]">No prayer requests waiting.</li>}
+                {!data && <li className="py-10 text-center text-[15px] text-[#8a8d93]">Loading…</li>}
+              </ul>
+            )}
+          </section>
+
+          {/* Side list */}
+          <section className={`${adminCard} flex flex-col gap-4 p-5 sm:p-7`}>
+            <h2 className={cardTitle}>{tab === "testimonies" ? "Recently published" : "Prayed for"}</h2>
+            <ul className="flex flex-col">
+              {side.map((s) => (
+                <li key={s.id} className="flex flex-col items-start gap-2 border-b border-[#e0e0e1] py-3.5 first:pt-0">
+                  <span className="text-[15px] text-[#1c1c1c]">{tab === "testimonies" ? short(s.message) : `${short(s.message, 28)} — ${shownName(s).split(" ")[0]}`}</span>
+                  <span className="flex items-center gap-2">
+                    <Tag tone="green">{tab === "testimonies" ? "Published" : "Prayed"}</Tag>
+                    {s.reviewed_at && <span className="text-[13px] text-[#8a8d93]">{timeAgo(s.reviewed_at)}</span>}
+                  </span>
+                </li>
+              ))}
+              {data && side.length === 0 && <li className="py-3 text-[15px] text-[#8a8d93]">Nothing yet.</li>}
+            </ul>
+            <Notice icon={<Lock className="size-4" />}>
+              {tab === "testimonies"
+                ? "Names shown only if the person did not choose to stay anonymous."
+                : "Visible to admins only. Contact details are never shown publicly."}
+            </Notice>
+          </section>
+        </div>
+      </div>
+    </ModuleGate>
+  )
+}
+
+##### lib/admin/permissions.ts
+// Who can open what.
+// Super Admin: everything. Admin: only the pages a Super Admin has ticked for them (Users and roles → Access),
+// so e.g. the transport secretary can be given Transport alone. The database enforces the same rules (has_module).
+
+export type Role = "super_admin" | "admin"
+
+export const roleLabel: Record<Role, string> = {
+  super_admin: "Super Admin",
+  admin: "Admin",
+}
+
+// Pages a Super Admin can give to an Admin, in sidebar order
+export const modules = [
+  { key: "check-in", label: "Check-In", detail: "Set the service code, QR code, live count" },
+  { key: "transport", label: "Transport", detail: "Trips, bookings, boarding list" },
+  { key: "sermons", label: "Sermons", detail: "Upload and publish sermons" },
+  { key: "events", label: "Events", detail: "Add and publish events" },
+  { key: "testimonies", label: "Testimonies & Prayer", detail: "Review testimonies and prayer requests" },
+  { key: "messages", label: "Messages", detail: "Contact inbox" },
+] as const
+
+export type Module = (typeof modules)[number]["key"]
+export const allModules: Module[] = modules.map((m) => m.key)
+export const moduleLabel = Object.fromEntries(modules.map((m) => [m.key, m.label])) as Record<Module, string>
+
+// Always Super Admin only
+export const superOnly = {
+  giving: "Giving",
+  users: "Users and roles",
+  activity: "Activity log",
+  transportDelete: "Deleting trips",
+  contentDelete: "Deleting sermons and events",
+} as const
+
+export type Permission = "dashboard" | Module | keyof typeof superOnly
+
+export function can(user: { role: Role; modules?: readonly string[] | null }, permission: Permission) {
+  if (user.role === "super_admin" || permission === "dashboard") return true
+  return (user.modules ?? []).includes(permission)
+}
+
+##### lib/admin/session.ts
+"use client"
+
+import { supabaseBrowser } from "@/lib/supabase/client"
+import type { Module, Role } from "@/lib/admin/permissions"
+
+// Admin sign-in on Supabase Auth. The rest of the admin code uses only these functions.
+
+export type AdminUser = { id: string; name: string; email: string; role: Role; status: "active" | "invited" | "inactive"; modules: Module[] }
+
+export type SignInResult = { user: AdminUser } | { error: "credentials" | "inactive" | "no-profile" }
+
+export async function signIn(email: string, password: string): Promise<SignInResult> {
+  const supabase = supabaseBrowser()
+  const { error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password })
+  if (error) return { error: "credentials" }
+
+  const user = await getAdmin()
+  if (!user) {
+    await supabase.auth.signOut()
+    return { error: "no-profile" }
+  }
+  if (user.status !== "active") {
+    await supabase.auth.signOut()
+    return { error: "inactive" }
+  }
+  await supabase.rpc("touch_last_active")
+  return { user }
+}
+
+// The signed-in admin's profile, or null when signed out / not an admin
+export async function getAdmin(): Promise<AdminUser | null> {
+  const supabase = supabaseBrowser()
+  const { data: auth } = await supabase.auth.getUser()
+  if (!auth.user) return null
+  const { data } = await supabase.from("profiles").select("id, full_name, email, role, status, modules").eq("id", auth.user.id).maybeSingle()
+  if (!data) return null
+  return { id: data.id, name: data.full_name || data.email.split("@")[0], email: data.email, role: data.role, status: data.status, modules: data.modules ?? [] }
+}
+
+export async function signOut() {
+  await supabaseBrowser().auth.signOut()
+}
+
+export const initials = (name: string) =>
+  name.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join("").toUpperCase()
+
+##### app/layout.tsx
+import type { Metadata } from "next";
+import { Geist, Geist_Mono, Inter, Fraunces } from "next/font/google";
+import "./globals.css";
+import { cn } from "@/lib/utils";
+import RevealObserver from "@/components/reveal-observer";
+
+
+
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", axes: ["opsz"] })
+const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-fraunces", axes: ["SOFT", "WONK", "opsz"] })
+
+
+// Serif used for headings (Tailwind's `font-serif`)
+
+
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+export const metadata: Metadata = {
+  title: "RCF UNILORIN PS",
+  description: "Agressive evangelism, deep discipleship, and building people who carry the gospel into every place they go.",
+};
+
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html
+      lang="en"
+      className={cn(
+        "h-full",
+        "antialiased",
+        geistSans.variable,
+        geistMono.variable,
+        "font-sans",
+        inter.variable,
+        fraunces.variable
+      )}
+      suppressHydrationWarning
+    >
+      <head>
+        {/* Turns on scroll-reveal styles before first paint (no flash); content stays visible without JS */}
+        <script dangerouslySetInnerHTML={{ __html: "document.documentElement.classList.add('reveal-ready')" }} />
+      </head>
+      <body className="min-h-full flex flex-col">
+        {children}
+        <RevealObserver />
+      </body>
+    </html>
+  );
+}
+##### app/globals.css
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Laptop/desktop screens tall enough to fit a whole screen-height layout (1024+ wide, 640+ tall visible).
+   Used by the Share Your Story page so the full form fits without scrolling. */
+@custom-variant fit (@media (min-width: 64rem) and (min-height: 40rem));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --font-serif: var(--font-fraunces);
+
+}
+
+:root {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  html {
+    @apply font-sans;
+  }
+}
+
+/* Marquee infinite scroll animation */
+@keyframes marquee-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  animation: marquee-scroll 25s linear infinite;
+}
+
+
+@theme inline {
+  --font-sans: var(--font-inter);
+  --font-serif: var(--font-fraunces);
+}
+
+/* Figma measures text from cap height to baseline ("vertical trim").
+   This makes the browser do the same, so Figma gaps can be used as-is. */
+@utility cap-trim {
+  text-box: trim-both cap alphabetic;
+}
+
+/* Fraunces settings used in the design */
+.font-serif {
+  font-variation-settings: "SOFT" 0, "WONK" 1;
+}
+/* =====================================================================
+   DESKTOP SCALE
+   The Figma frames are 1440 wide, but copying their pixel sizes 1:1 made
+   everything oversized on real laptops (1280–1440 wide, ~800 tall).
+   These tokens keep the design's proportions but size them to the screen:
+   type grows fluidly between 1024px and 1440px and then stops.
+   Mobile classes are untouched — these are used behind `lg:`.
+   ===================================================================== */
+@theme {
+  /* One content width for every section: 1200px of content + 40px gutters */
+  --container-shell: 80rem;
+
+  /* Vertical rhythm between sections: 64px on phones → ~90px on desktop */
+  --spacing-section: clamp(4rem, 2rem + 4vw, 5.75rem);
+
+  /* Type scale — fluid from phone to 1440px wide, then fixed. One size per role, used on every page. */
+  --text-display: clamp(2.25rem, 1.5rem + 3vw, 4rem); /* 36 → 64  — home welcome headline (Figma 109) */
+  --text-display--line-height: 1;
+  --text-display--letter-spacing: -0.035em;
+  --text-title: clamp(2rem, 1.4rem + 2vw, 3rem); /* 32 → 48 — page titles (Figma mobile 32–36, desktop 65–86) */
+  --text-title--line-height: 1.08;
+  --text-title--letter-spacing: -0.025em;
+  --text-heading: clamp(1.75rem, 1.3rem + 1.4vw, 2.5rem); /* 28 → 40 — section headings (Figma 48–65) */
+  --text-heading--line-height: 1.12;
+  --text-heading--letter-spacing: -0.02em;
+  --text-subheading: clamp(1.125rem, 1rem + 0.35vw, 1.375rem); /* 18 → 22 — card / item titles (Figma 30–37) */
+  --text-subheading--line-height: 1.3;
+  --text-lead: clamp(1.125rem, 0.9rem + 0.7vw, 1.5rem); /* 18 → 24 — large serif paragraphs (Figma 32–42) */
+  --text-lead--line-height: 1.55;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-fade-up: fade-up 0.9s var(--ease-out-expo) both;
+  --animate-fade-in: fade-in 1.2s ease-out both;
+  --animate-hero-zoom: hero-zoom 2.4s var(--ease-out-expo) both;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(28px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes hero-zoom {
+    from { transform: scale(1.12); }
+    to { transform: scale(1); }
+  }
+}
+
+/* Smooth in-page scrolling; anchor targets land below the sticky nav (64px phones, 72px desktop) */
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 4rem;
+}
+@media (min-width: 64rem) {
+  html { scroll-padding-top: 4.5rem; }
+}
+
+/* =====================================================================
+   MOTION — scroll reveal
+   Add data-reveal (or data-reveal="fade" | "scale" | "left" | "right")
+   to any element. <RevealObserver /> in the root layout adds
+   data-revealed when it scrolls into view. Stagger with --reveal-delay.
+   The `reveal-ready` class is set by a tiny script before first paint,
+   so content stays visible if JavaScript is off.
+   ===================================================================== */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-ready [data-reveal] {
+    opacity: 0;
+    transform: translateY(32px);
+    /* translate / box-shadow / colours are listed so hover effects on revealed elements stay smooth */
+    transition:
+      opacity 0.9s var(--ease-out-expo),
+      transform 1.1s var(--ease-out-expo),
+      translate 0.5s var(--ease-out-expo),
+      box-shadow 0.5s ease,
+      background-color 0.3s ease,
+      border-color 0.3s ease;
+    transition-delay: var(--reveal-delay, 0ms);
+    will-change: opacity, transform;
+  }
+  .reveal-ready [data-reveal="fade"] { transform: none; }
+  .reveal-ready [data-reveal="scale"] { transform: scale(0.94); }
+  .reveal-ready [data-reveal="left"] { transform: translateX(-40px); }
+  .reveal-ready [data-reveal="right"] { transform: translateX(40px); }
+  .reveal-ready [data-reveal][data-revealed] {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Animated underline for text links (nav, footer) */
+@utility link-underline {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-size: 0% 1px;
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  transition: background-size 0.4s var(--ease-out-expo), color 0.3s;
+  &:hover, &[aria-current="page"] { background-size: 100% 1px; }
+}

@@ -143,9 +143,9 @@ export default function AdminCheckInPage() {
         <AdminHeader
           pill="Check-in"
           title="Check-In Control"
-          subtitle="Set the code you will announce in service, or show the QR code. Each phone can check in once per service."
+          subtitle={<><span className="sm:hidden">Set the code you announce in service.</span><span className="max-sm:hidden">Set the code you will announce in service, or show the QR code. Each phone can check in once per service.</span></>}
           action={
-            <a href="/check-in" target="_blank" rel="noreferrer" className={adminButton.outline()}>
+            <a href="/check-in" target="_blank" rel="noreferrer" className={`${adminButton.outline()} max-sm:hidden`}>
               <Eye className="size-[18px]" /> Preview check-in page
             </a>
           }
@@ -155,7 +155,7 @@ export default function AdminCheckInPage() {
           <section className={`${adminCard} flex flex-col gap-6 p-5 sm:p-7`}>
             <h2 className={cardTitle}>Today&apos;s service code</h2>
             {/* Services and other programs; wraps onto more lines as programs are added */}
-            <div role="tablist" aria-label="Service or program" className="flex flex-wrap gap-2">
+            <div role="tablist" aria-label="Service or program" className="flex gap-1 overflow-x-auto rounded-full bg-[#e8e8e9] p-1 [scrollbar-width:none] sm:flex-wrap sm:gap-2 sm:overflow-visible sm:rounded-none sm:bg-transparent sm:p-0">
               {(data?.services ?? []).filter((s) => s.active || s.key === service).map((s) => {
                 const active = s.key === service
                 return (
@@ -165,7 +165,7 @@ export default function AdminCheckInPage() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => { setService(s.key); setViewing(null); setError("") }}
-                    className={`h-10 cursor-pointer rounded-full px-4 text-[14px] font-medium transition-colors ${active ? "bg-[#00a8e8] text-white" : "bg-[#e8e8e9] text-[#00a8e8] hover:bg-[#00a8e8]/15"}`}
+                    className={`h-10 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-4 text-[13px] font-medium transition-colors max-sm:uppercase max-sm:tracking-[0.06em] sm:text-[14px] ${active ? "bg-[#00a8e8] text-white" : "bg-[#e8e8e9] text-[#00a8e8] hover:bg-[#00a8e8]/15 max-sm:bg-transparent"}`}
                   >
                     {s.name}
                   </button>
@@ -194,7 +194,7 @@ export default function AdminCheckInPage() {
                   value={d.trim()}
                   onChange={(e) => setDigit(i, e.target.value)}
                   onFocus={(e) => e.target.select()}
-                  className="h-[92px] w-[76px] rounded-[16px] border-[1.5px] border-[#00a8e8] bg-[#e8e8e9] text-center font-serif text-[46px] text-[#1c1c1c] outline-none transition-shadow focus:ring-4 focus:ring-[#00a8e8]/20 sm:h-[104px] sm:w-[88px] sm:text-[52px]"
+                  className="h-[92px] min-w-0 flex-1 rounded-[16px] border-[1.5px] border-[#00a8e8] bg-[#e8e8e9] text-center font-serif text-[46px] text-[#1c1c1c] outline-none transition-shadow focus:ring-4 focus:ring-[#00a8e8]/20 sm:h-[104px] sm:w-[88px] sm:flex-none sm:text-[52px]"
                 />
               ))}
             </div>
@@ -205,10 +205,10 @@ export default function AdminCheckInPage() {
             </p>
 
             <div className="flex flex-wrap items-center gap-3">
-              <button type="button" onClick={() => { setCode(String(Math.floor(100 + Math.random() * 900))); setStatus("idle") }} className={adminButton.outline()}>
+              <button type="button" onClick={() => { setCode(String(Math.floor(100 + Math.random() * 900))); setStatus("idle") }} className={`${adminButton.outline()} max-sm:w-full`}>
                 <RefreshCw className="size-4" /> Generate new code
               </button>
-              <button type="button" onClick={save} disabled={code.length !== 3 || status === "saving"} className={adminButton.primary()}>
+              <button type="button" onClick={save} disabled={code.length !== 3 || status === "saving"} className={`${adminButton.primary()} max-sm:w-full`}>
                 {status === "saving" ? "Saving…" : status === "saved" ? "Saved" : "Save code"}
               </button>
               {status === "error" && <span className="text-sm text-[#d32f2f]">Couldn&apos;t save. Try again.</span>}

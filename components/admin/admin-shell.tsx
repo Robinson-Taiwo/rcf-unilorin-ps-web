@@ -4,9 +4,10 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import Image from "next/image"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Menu, X } from "lucide-react"
 import logo from "@/public/rcf-logo.png"
 import Sidebar from "@/components/admin/sidebar"
+import MobileNav from "@/components/admin/mobile-nav"
+import { roleLabel } from "@/lib/admin/permissions"
 import { getAdmin, signOut, type AdminUser } from "@/lib/admin/session"
 
 const UserContext = createContext<AdminUser | null>(null)
@@ -18,13 +19,13 @@ export function useAdmin() {
   return user
 }
 
-// Dark page with the sidebar on the left and a light rounded panel for the page (Figma dashboard frames).
-// Phones/tablets: a top bar with the menu button; the sidebar slides in as a drawer.
+// Desktop (lg+): dark page, sidebar on the left, light rounded panel (Figma dashboard frames).
+// Phones/tablets (Figma mobile): dark top bar with the role pill, light sheet with rounded top corners,
+// bottom tab bar, and a full-screen menu from "More".
 // Loads the signed-in admin from Supabase; sends anyone signed out or deactivated to /admin/sign-in.
 export default function AdminShell({ children }: { children: ReactNode }) {
   const router = useRouter()
   const [user, setUser] = useState<AdminUser | null>(null)
-  const [drawer, setDrawer] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -55,33 +56,23 @@ export default function AdminShell({ children }: { children: ReactNode }) {
           <Sidebar user={user} />
         </aside>
 
-        {/* Phone/tablet top bar */}
-        <header className="sticky top-0 z-40 flex h-16 items-center justify-between bg-[#1d1c1c]/95 px-5 backdrop-blur-md lg:hidden">
+        {/* Phone/tablet top bar: logo, name, role */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between bg-[#1d1c1c] px-5 lg:hidden">
           <Link href="/admin" className="flex items-center gap-2.5">
             <Image src={logo} alt="" className="size-9" />
             <span className="font-serif text-[17px] text-white">RCF UNILORIN PS</span>
           </Link>
-          <button type="button" aria-label="Open menu" onClick={() => setDrawer(true)} className="flex size-9 cursor-pointer items-center justify-center text-white">
-            <Menu className="size-6" strokeWidth={1.75} />
-          </button>
+          <span className="rounded-full bg-[#00a8e8] px-3 py-1.5 text-[11px] leading-none font-semibold uppercase tracking-[0.06em] text-white">
+            {roleLabel[user.role]}
+          </span>
         </header>
 
-        {/* Phone/tablet drawer */}
-        {drawer && (
-          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Admin menu">
-            <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="absolute inset-0 animate-fade-in bg-black/60 [animation-duration:0.25s]" />
-            <div className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] animate-fade-in bg-[#1d1c1c] [animation-duration:0.25s]">
-              <button type="button" aria-label="Close menu" onClick={() => setDrawer(false)} className="absolute top-5 right-4 z-10 flex size-8 cursor-pointer items-center justify-center text-white/70 hover:text-white">
-                <X className="size-5" />
-              </button>
-              <Sidebar user={user} onNavigate={() => setDrawer(false)} />
-            </div>
-          </div>
-        )}
+        {/* Phone/tablet bottom tabs + full-screen menu */}
+        <MobileNav user={user} />
 
         {/* Page panel */}
-        <div className="p-2.5 pt-0 lg:ml-[260px] lg:p-5">
-          <main className="min-h-[calc(100svh-74px)] rounded-[20px] bg-[#d9d9d9] p-5 sm:p-8 lg:min-h-[calc(100svh-40px)] lg:rounded-[24px] lg:p-10">
+        <div className="lg:ml-[260px] lg:p-5">
+          <main className="min-h-[calc(100svh-64px)] rounded-t-[32px] bg-[#d9d9d9] px-5 pt-6 pb-32 sm:px-8 sm:pt-8 lg:min-h-[calc(100svh-40px)] lg:rounded-[24px] lg:p-10">
             {children}
           </main>
         </div>

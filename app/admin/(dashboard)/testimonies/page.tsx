@@ -79,7 +79,7 @@ export default function AdminTestimoniesPage() {
               : "Prayer requests are private. They are never published on the website."
           }
           action={
-            <a href="/#testimonies" target="_blank" rel="noreferrer" className={adminButton.outline()}>
+            <a href="/#testimonies" target="_blank" rel="noreferrer" className={`${adminButton.outline()} max-sm:hidden`}>
               <Eye className="size-[18px]" /> View on the site
             </a>
           }
@@ -98,14 +98,14 @@ export default function AdminTestimoniesPage() {
         <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
 
           {/* Queue */}
-          <section className={`${adminCard} flex flex-col gap-5 p-5 sm:p-7`}>
-            <h2 className={cardTitle}>{tab === "testimonies" ? "Waiting for review" : "Prayer requests"}</h2>
+          <section className={`${adminCard} flex flex-col gap-5 p-5 max-sm:bg-transparent max-sm:p-0 sm:p-7`}>
+            <h2 className={`${cardTitle} max-sm:hidden`}>{tab === "testimonies" ? "Waiting for review" : "Prayer requests"}</h2>
             {error && <p role="alert" className="text-sm text-[#d32f2f]">{error}</p>}
 
             {tab === "testimonies" ? (
               <ul className="flex flex-col gap-3">
                 {testimonies.map((t, i) => (
-                  <li key={t.id} className="flex flex-col gap-4 rounded-[18px] bg-[#f2f2f2] p-5">
+                  <li key={t.id} className="flex flex-col gap-4 rounded-[18px] bg-[#f2f2f2] p-5 max-sm:bg-white">
                     <div className="flex items-start justify-between gap-3">
                       <span className="flex min-w-0 items-center gap-3">
                         <Avatar name={t.name || "Anonymous"} tone={t.anonymous || !t.name ? "grey" : tones[i % 2]} />
@@ -128,14 +128,14 @@ export default function AdminTestimoniesPage() {
                     ) : (
                       <p className="text-[15px] leading-[1.6] whitespace-pre-line text-[#1c1c1c]">{drafts[t.id] ?? t.message}</p>
                     )}
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <span className="text-[13px] text-[#8a8d93]">Will show as: {shownName(t)}</span>
-                      <span className="flex flex-wrap gap-2">
-                        <button type="button" onClick={() => review(t, "rejected")} className={adminButton.neutral("sm")}>Reject</button>
-                        <button type="button" onClick={() => setEditing(editing === t.id ? null : t.id)} className={adminButton.outline("sm")}>
+                    <div className="flex flex-col gap-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <span className="text-[13px] text-[#8a8d93] max-sm:order-last">Will show as: {shownName(t)}</span>
+                      <span className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:gap-2">
+                        <button type="button" onClick={() => review(t, "rejected")} className={`${adminButton.neutral("sm")} max-sm:order-2 max-sm:h-11`}>Reject</button>
+                        <button type="button" onClick={() => setEditing(editing === t.id ? null : t.id)} className={`${adminButton.outline("sm")} max-sm:order-1 max-sm:h-11`}>
                           <Pencil className="size-3.5" /> {editing === t.id ? "Done" : "Edit"}
                         </button>
-                        <button type="button" onClick={() => review(t, "approved")} className={adminButton.primary("sm")}>
+                        <button type="button" onClick={() => review(t, "approved")} className={`${adminButton.primary("sm")} max-sm:order-first max-sm:col-span-2 max-sm:h-11`}>
                           <Check className="size-4" /> Approve
                         </button>
                       </span>
@@ -148,7 +148,7 @@ export default function AdminTestimoniesPage() {
             ) : (
               <ul className="flex flex-col gap-3">
                 {prayers.map((p, i) => (
-                  <li key={p.id} className="flex flex-col gap-4 rounded-[18px] bg-[#f2f2f2] p-5">
+                  <li key={p.id} className="flex flex-col gap-4 rounded-[18px] bg-[#f2f2f2] p-5 max-sm:bg-white">
                     <div className="flex items-start justify-between gap-3">
                       <span className="flex min-w-0 items-center gap-3">
                         <Avatar name={shownName(p)} tone={shownName(p) === "Anonymous" ? "grey" : tones[i % 2]} />
@@ -160,17 +160,17 @@ export default function AdminTestimoniesPage() {
                       <Tag tone="yellow">Prayer request</Tag>
                     </div>
                     <p className="text-[15px] leading-[1.6] whitespace-pre-line text-[#1c1c1c]">{p.message}</p>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <span className="min-w-0 truncate text-[13px] text-[#8a8d93]">{p.contact ? `Contact: ${p.contact}` : "No contact left"}</span>
-                      <span className="flex flex-wrap gap-2">
+                    <div className="flex flex-col gap-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <span className="min-w-0 truncate text-[13px] text-[#8a8d93] max-sm:order-last">{p.contact ? `Contact: ${p.contact}` : "No contact left"}</span>
+                      <span className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:gap-2">
                         {p.contact ? (
-                          <a href={contactHref(p.contact)} className={adminButton.neutral("sm")}>
+                          <a href={contactHref(p.contact)} className={`${adminButton.neutral("sm")} max-sm:col-span-2 max-sm:h-11`}>
                             {p.contact.includes("@") ? <Mail className="size-4" /> : <Phone className="size-4" />} Contact
                           </a>
                         ) : (
-                          <button type="button" disabled className={adminButton.neutral("sm")}><Mail className="size-4" /> Contact</button>
+                          <button type="button" disabled className={`${adminButton.neutral("sm")} max-sm:col-span-2 max-sm:h-11`}><Mail className="size-4" /> Contact</button>
                         )}
-                        <button type="button" onClick={() => review(p, "prayed")} className={adminButton.primary("sm")}>
+                        <button type="button" onClick={() => review(p, "prayed")} className={`${adminButton.primary("sm")} max-sm:order-first max-sm:col-span-2 max-sm:h-11`}>
                           <Check className="size-4" /> Mark as prayed for
                         </button>
                       </span>
